@@ -579,7 +579,7 @@
  integer,dimension(:),pointer:: i_rainnc
 
  real(kind=RKIND),pointer:: config_bucket_rainnc
- real(kind=RKIND),dimension(:),pointer:: precipw, precipc,precipr,precipi,precipg,precips
+ real(kind=RKIND),dimension(:),pointer:: precipw,precipc,precipr,precipi,precipg,precips
  real(kind=RKIND),dimension(:),pointer:: graupelnc,rainnc,snownc
  real(kind=RKIND),dimension(:),pointer:: graupelncv,rainncv,snowncv,sr
 
@@ -599,6 +599,7 @@
  call mpas_pool_get_array(diag_physics,'precipi'   ,precipi   )
  call mpas_pool_get_array(diag_physics,'precipg'   ,precipg   )
  call mpas_pool_get_array(diag_physics,'precips'   ,precips   )
+
  call mpas_pool_get_array(diag_physics,'graupelnc' ,graupelnc )
  call mpas_pool_get_array(diag_physics,'graupelncv',graupelncv)
  call mpas_pool_get_array(diag_physics,'rainnc'    ,rainnc    )

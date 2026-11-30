@@ -104,7 +104,7 @@ module module_cu_gf_monan
       ,n_cldrop,use_random_num,modConvParGF_initialized,use_pass_cloudvol&
       ,use_lcl_ctrl_entr,use_rhu_ctrl_entr,cum_min_cloud_depth,use_sub3d &
       ,cum_fr_min_entr,use_shear_ctrl_entr,use_cwv_ctrl_entr,adv_trigger &
-      ,dcape_threshold,use_cold_start,cum_min_up_cld_frc
+      ,dcape_threshold,cum_min_up_cld_frc,use_elev_conv
 
    public makeDropletNumber,makeIceNumber,FractLiqF                      &
       ,coldPoolStart,readGFConvParNML,initModConvParGF,cu_gf_monan_driver&
@@ -146,7 +146,7 @@ module module_cu_gf_monan
                                                 !,1.3e-3  & !shallow
                                                 !,2.0e-3  & !mid
                                                 !/)
-   integer, parameter :: opt  = 1                                              
+   integer, parameter :: opt  = 0                                        
 
    integer :: use_lcl_ctrl_entr != 0/1     - default 0
 
@@ -179,6 +179,8 @@ module module_cu_gf_monan
    integer :: add_coldpool_trig ! add triggering criteria based on cold pool presence
 
    integer :: use_scale_dep     != 0/1:  scale dependence flag, default = 1
+
+   integer :: use_elev_conv     != 0/1:  elevated convection flag, default = 1
 
    integer :: dicycle           != 0/1/2:  diurnal cycle closure, default = 1
                                 != 2 use not as a closure, but as a trigger function
@@ -280,11 +282,7 @@ module module_cu_gf_monan
    real    ::  min_cloud_depth   != minimum cloud depth for activate convection
    integer ::  use_excess        != default= 1   - use for t,q excess sub-grid scale variability
    integer ::  use_smooth_tend   != default  1,1,1,
-
-   !--- make less restrictive the activation of deep convection on the first 24h time integration
-   integer :: use_cold_start     != 0/1 default 0
-   real    :: fac_cold_start  = 1.0
-   
+    
    !--- General internal controls for the diverse options in GF
 
    integer, parameter :: aeroevap  = 1       !=rainfall evaporation (1) orig  - (2) mix orig+new - (3) new
@@ -305,10 +303,10 @@ module module_cu_gf_monan
 
    !--- new entrainment formulation which uses the lateral entrainment rate as a trigger function
    real, parameter ::  delta_ref= 30.e+3  &   ! meters
-   !                  ,entr_ref = 1.2e-3     ! ref entrainment for dx = 30000 m
                       ,entr_ref = 0.8e-3     ! ref entrainment for dx = 30000 m
 
-   real, parameter, dimension(2) :: entr_red  = (/1.,0.333/)
+   real, parameter, dimension(2) :: entr_red  = (/1.,0.4/) ! paper: entr_red  = (/1.,0.333/)
+   real, parameter :: fr_entr_ocean = 0.3
    !
    !--- for tracer transport
    integer, parameter :: MAX_NSPEC=200
@@ -564,7 +562,7 @@ module module_cu_gf_monan
       character(len=6)  :: c_itimestep
       character(len=128) :: outname
       logical :: debug_mpas
-      real :: adp,amd,ash
+      real :: adp,amd,ash,landfactor
       !print*,'================================================================'
       !print*,'itimestep',itimestep
       !print*,'mpas qv', maxval(abs(rqvcuten(its:ite,kts:kte,jts:jte))),mynum
@@ -624,7 +622,7 @@ module module_cu_gf_monan
       FSCAV         (:)   = 0.1
       stochastic_sig(:,:) = 1.0  
       aot500        (:,:) = 0.0
-      col_sat       (:,:) = 0.0  !falta
+      col_sat       (:,:) = 0.0  !falta 
       !----------------------------------------------------------------------
       !print*, 'domain', its,itf,ite,kts,ktf,kte,jts,jtf,jte
       !print*,'ins---',maxval(conprr(its:ite,jts:jte))*3600 &
@@ -634,8 +632,6 @@ module module_cu_gf_monan
       
       !print*,"buoyx kJ/kg - Wlpool m/s",1.e-3*maxval(buoyx(its:ite,kts:kte,jts:jte)),1.e-3*minval(buoyx(its:ite,kts:kte,jts:jte))&
       !              ,maxval(wlpool(its:ite,jts:jte)),minval(wlpool(its:ite,jts:jte))
-      !fac_cold_start = 1.0
-       if(use_cold_start == 1) fac_cold_start = allev_initial(itimestep,dt)
 
       !-- big loop over j dimension
       j_loop: do j = jts,jtf
@@ -709,7 +705,7 @@ module module_cu_gf_monan
             tsur  (i) = temp2m(i,j) 
             
             ter11 (i) = max(0.,topt(i,j))
-            kpbli (i) = kpbl(i,j)
+            kpbli (i) = min(max(kts,kpbl(i,j)),ktf)
             xlons (i) = lons(i,j) ! in degrees
             xlats (i) = lats(i,j) ! in degress
           enddo
@@ -1237,9 +1233,10 @@ module module_cu_gf_monan
             do i = its,itf
                if(do_this_column(i,j) == 0) cycle
                do k = kts,kte
-                  adp = clwup5d(k,i,j,deep)*conv_cld_fr5d(k,i,j,deep)
-                  amd = clwup5d(k,i,j,mid )*conv_cld_fr5d(k,i,j,mid )
-                  ash = clwup5d(k,i,j,shal)*conv_cld_fr5d(k,i,j,shal)
+                  landfactor = (1.-xlandi(i)) + 0.5*xlandi(i) ! = 1, land ; = 0.5, ocean
+                  adp = clwup5d(k,i,j,deep)*conv_cld_fr5d(k,i,j,deep)*landfactor
+                  amd = clwup5d(k,i,j,mid )*conv_cld_fr5d(k,i,j,mid )*landfactor
+                  ash = clwup5d(k,i,j,shal)*conv_cld_fr5d(k,i,j,shal)*landfactor
                   !-- in updraft liq water content
                   qc_cu (i,k,j) = (adp + amd + ash) * fixout_qv(i) * FractLiqF(temp_old(k,i))               
                   !-- in updraft ice water content
@@ -1760,6 +1757,11 @@ module module_cu_gf_monan
 
       real, dimension (nmp,kts:kte,its:ite) ::  dellampqi,dellampql,dellampcf
 
+      logical :: elevated_source(its:ite)
+      integer :: k22_environment_seed(its:ite)
+      real :: elevated_dq(its:ite),elevated_dt(its:ite)
+      real :: zq_source(its:ite),zt_source(its:ite)
+
       !-- atmos composition arrays
       real, dimension (: )   ,intent (in)    ::   fscav   !(mtp )  
       real, dimension (:,:,:),intent (inout) ::   se_chem !(mtp,kts:kte,its:ite)
@@ -1824,6 +1826,7 @@ module module_cu_gf_monan
       !--- define limits of evaporation by the downdrafts
       call get_edt(cumulus,itf,ktf,its,ite,kts,kte,xland,edtmin,edtmax,max_edt_ocean,max_edt_land &
                   ,c0_mid)  
+
       !
       !--- environmental conditions, FIRST HEIGHTS
       !--- calculate moist static energy, heights, qes
@@ -1847,9 +1850,11 @@ module module_cu_gf_monan
                        , hes_cup,z_cup,p_cup,gamma_cup,t_cup,psur,tsur,ierr,z1     &
                        ,itf,ktf,its,ite, kts,kte)
 
+
       call cup_env_clev(tn,qeso,qo,heo,heso,zo,po,qeso_cup,qo_cup, heo_cup,us,vs,u_cup,v_cup   &
                        ,heso_cup,zo_cup,po_cup,gammao_cup ,tn_cup,psur,tsur,ierr,z1            &
                        ,itf,ktf,its,ite, kts,kte)
+
       !
       !--- partition between liq/ice cloud contents
       !
@@ -1865,24 +1870,36 @@ module module_cu_gf_monan
       !
       step_ent = 1;   if(entr_rate_input < 0.0) step_ent = 2 
 
-      loop_entr_trigger: do i_step_ent = 1,step_ent    
+      !--- each entrainment trial must start from the same environmental source.
+      k22_environment_seed=k22
+      
+      loop_entr_trigger: do i_step_ent = 1,step_ent
+            
+           if (trim(cumulus) == 'deep' .and. use_elev_conv >= 1) k22 = k22_environment_seed
+           elevated_source=.false.;elevated_dq=0.;elevated_dt=0.    
            !
            !---- tmp
            entr_factor = 1.0
-           if( use_shear_ctrl_entr < 0 .and. trim(cumulus) == 'deep') entr_factor = 1.33333
+           if( (use_shear_ctrl_entr < 0 .and. use_shear_ctrl_entr > -4) .and. trim(cumulus) == 'deep') entr_factor = 1.33333
 
            !--- define the initial entrainment rate and the mininum acceptable entrainment rate
            !--- formulation 1: reescale entrainment rate in terms of the grid spacing (Zhao et al 2024, GRL https://doi.org/10.1029/2024GL110735)
            !--- and also use larger initial entrainment rate as trigger function
            if(  entr_rate_input < 0.0 ) then 
-              entr_rescaled(:) = (delta_ref/dx(:))**0.2 * fac_cold_start 
-              entr_rate    (:) = entr_ref * entr_rescaled(:) * entr_red(i_step_ent) * entr_factor
-              min_entr_rate    = entr_ref * fr_min_entr * minval(entr_rescaled)
+             !entr_rescaled(:) = (delta_ref/dx(:))**0.2 
+             !entr_rate    (:) = entr_ref * entr_rescaled(:) * entr_red(i_step_ent) * entr_factor
+             !min_entr_rate    = entr_ref * fr_min_entr * minval(entr_rescaled)
+             do vtp_index = get_num_elements(vec_ok),1,-1 ; i = get_data_value(vec_ok,vtp_index)
+                 entr_rate (i) = entr_dx(dx(i)/1000.) * entr_red(i_step_ent) * entr_factor
+             enddo
+             min_entr_rate    = minval(entr_rate) * fr_min_entr
            else
            !--- formulation 2: using the namelist definition      
-              entr_rate(:)  = entr_rate_input * fac_cold_start
+              entr_rate(:)  = entr_rate_input
               min_entr_rate = entr_rate_input * fr_min_entr
            endif
+           !--- increase the entrainment rate over the oceans
+           if( fr_entr_ocean > 0.0 ) entr_rate(:) = entr_rate(:) * (1.0 + fr_entr_ocean * xland(:))
            ! 
            !--- controls of LCL and PBL turbulence on the entrainment rate
            if(use_lcl_ctrl_entr > 0 ) then 
@@ -1914,14 +1931,19 @@ module module_cu_gf_monan
            call get_lcl(cumulus,convection_tracer,use_memory,ave_layer,its,ite,itf,kts,kte,ktf,ierr &
                        ,x_add_buoy,zqexec,ztexec,xland,po,t_cup,p_cup,z_cup,q_cup,k22,klcl,zlcl_sfc)
            !--- 
-           if( use_shear_ctrl_entr < 0 .and. trim(cumulus) == 'deep') & 
+           if( (use_shear_ctrl_entr < 0 .and. use_shear_ctrl_entr > -5) .and. trim(cumulus) == 'deep') & 
                call compute_E_tilde(itf,ktf,its,ite,kts,kte,ierr,u_cup,v_cup,zo_cup,t_cup     &
                                    ,p_cup,q_cup,zlcl_sfc,vshear2,E_tilde,i_step_ent,entr_rate &
                                    ,bulk_wshear_factor, min_entr_rate, xland, var2d1, var2d2) 
+           !---
+           if(  use_shear_ctrl_entr == -5 .and. trim(cumulus) == 'deep') & 
+               call compute_E_tilde2(itf,ktf,its,ite,kts,kte,ierr,u_cup,v_cup,zo_cup,t_cup,p_cup  &
+                                    ,q_cup,qes_cup,zlcl_sfc,vshear2,E_tilde,i_step_ent,entr_rate  &
+                                    ,bulk_wshear_factor, min_entr_rate, xland, var2d1, var2d2     ) 
            !
            !--- start_level
            !
-           start_level(:)=  KLCL(:) !start_level(:)=  KTS
+           start_level(:)=  KLCL(:) 
            !
            !--- determine the vertical entrainment/detrainment profiles
            !
@@ -1940,13 +1962,36 @@ module module_cu_gf_monan
            !
            !--- determine the level of convective cloud base  - kbcon, cloud top - ktop
            !
-           call cup_cloud_limits(cumulus,ierrc,ierr,cap_max_increment,cap_max,heo_cup,heso_cup,qo_cup    &
-                                ,qeso_cup,po,po_cup,zo_cup,heo,hkbo,qo,qeso,entr_rate_2d,hcot,k22,kbmax  &
-                                ,klcl,kbcon,ktop,depth_neg_buoy,frh_bcon,start_level,use_excess,max_ktop &
-                                ,zqexec,ztexec,x_add_buoy,xland,cnvcf,heso,wlpool,overshoot              &
-                                ,itf,ktf,its,ite, kts,kte,var2d1,buoy_exc)
-      
+           if( use_elev_conv >= 1 .and. trim(cumulus) == 'deep' ) then
+               
+               !--- check for elevated convection cloud base
+               call cup_cloud_limits2(cumulus,ierrc,ierr,cap_max_increment,cap_max,heo_cup,heso_cup,qo_cup          &
+                                     ,qeso_cup,po,po_cup,zo_cup,heo,hkbo,qo,qeso,entr_rate_2d,hcot,k22,kbmax        &
+                                     ,klcl,kbcon,ktop,depth_neg_buoy,frh_bcon,start_level,max_ktop,zqexec,ztexec    &
+                                     ,x_add_buoy,xland,cnvcf,heso,wlpool,itf,ktf,its,ite, kts,kte,var2d1,buoy_exc   &
+                                     ,kpbl,omeg,rho,t,tn_adv,qo_adv,dtime,dx,elevated_source,elevated_dq,elevated_dt)
+           else
+               !--- original formulation
+               call cup_cloud_limits (cumulus,ierrc,ierr,cap_max_increment,cap_max,heo_cup,heso_cup,qo_cup       &
+                                     ,qeso_cup,po,po_cup,zo_cup,heo,hkbo,qo,qeso,entr_rate_2d,hcot,k22,kbmax     &
+                                     ,klcl,kbcon,ktop,depth_neg_buoy,frh_bcon,start_level,max_ktop,zqexec,ztexec &
+                                     ,x_add_buoy,xland,cnvcf,heso,wlpool,itf,ktf,its,ite, kts,kte,var2d1,buoy_exc)
+
+           endif
+           !
       enddo loop_entr_trigger
+      
+      !--- Retain signed mesoscale q/T forcing of each accepted elevated parcel.
+      where (ierr/=0)
+         elevated_source=.false.;elevated_dq=0.;elevated_dt=0.
+      endwhere
+      zq_source=zqexec+elevated_dq
+      zt_source=ztexec+elevated_dt
+      
+      !-- Source level has changed: refresh only elevated LCLs, not surface columns.
+      call get_lcl(cumulus,convection_tracer,use_memory,ave_layer,its,ite,itf,kts,kte,ktf,ierr, &
+                   x_add_buoy,zq_source,zt_source,xland,po,t_cup,p_cup,z_cup,q_cup,k22,klcl, &
+                   zlcl_sfc,elevated_source=elevated_source,only_elevated=.true.)
       !
       !--- scale dependence factor (sig)
       !
@@ -1981,13 +2026,15 @@ module module_cu_gf_monan
       if( adv_trigger == 1 .and. trim(cumulus) == 'deep')&
       call adv_trigger_check(cumulus,ave_layer,ierr,ierrc,itf,ktf,its,ite,kts,kte,dtime,us,vs & 
                             ,start_level,k22,klcl,kbcon,ktop,xland,up_massentro,up_massdetro  &
-                            ,zuo,z,zo,t,q,tn_adv,qo_adv,po,z1, psur,tsur,cnvcf,var2d1,ierr_31)
+                            ,zuo,z,zo,t,q,tn_adv,qo_adv,po,z1, psur,tsur,cnvcf,var2d1,ierr_31 &
+                            ,elevated_source=elevated_source)
       !
       !-- 1st guess for moist static energy and dbyo (not including ice phase)
       !
       call get_1st_guess_MSE_profile(cumulus,ave_layer,its,ite,itf,kts,kte,ktf,ierr,start_level,k22    &
-                                    ,ktop,hkbo,zqexec,ztexec,x_add_buoy,xland,zuo,zuo,po,heo_cup       &
-                                    ,up_massentro,up_massdetro,heso_cup,heo,hco,cnvcf,heso)
+                                    ,ktop,hkbo,zq_source,zt_source,x_add_buoy,xland,zuo,zuo,po,heo_cup &
+                                    ,up_massentro,up_massdetro,heso_cup,heo,hco,cnvcf,heso             &
+                                    ,elevated_source=elevated_source)
       !
       !-- Get buoyancy of updrafts
       !
@@ -1995,9 +2042,9 @@ module module_cu_gf_monan
 
       if(first_guess_w .or. autoconv == 4 .or. autoconv == 3) then
          call cup_up_moisture_light(cumulus,start_level,klcl,ierr,ierrc,zo_cup,qco,qrco,pwo,pwavo,hco,tempco,xland   &
-                                   ,po,p_cup,kbcon,ktop,cd,dbyo,clw_all,t_cup,qo,gammao_cup,zuo          &
-                                   ,qeso_cup,k22,qo_cup,zqexec,use_excess,rho,up_massentro,up_massdetro    &
-                                   ,psum,psumh,x_add_buoy,1,itf,ktf,its,ite, kts,kte         )
+                                   ,po,p_cup,kbcon,ktop,cd,dbyo,clw_all,t_cup,qo,gammao_cup,zuo                      &
+                                   ,qeso_cup,k22,qo_cup,zq_source,use_excess,rho,up_massentro,up_massdetro           &
+                                   ,psum,psumh,x_add_buoy,1,itf,ktf,its,ite, kts,kte,elevated_source=elevated_source)
 
          call cup_up_vvel(vvel2d,vvel1d,zws,entr_rate_2d,cd,zo,zo_cup,zuo,dbyo,GAMMAo_CUP,tn_cup &
                          ,tempco,qco,qrco,qo,start_level,klcl,kbcon,ktop,ierr,itf,ktf,its,ite, kts,kte&
@@ -2006,11 +2053,11 @@ module module_cu_gf_monan
       !
       !-- calculate moisture properties of updraft
       !
-      call cup_up_moisture(cumulus,start_level,klcl,ierr,ierrc,zo_cup,qco,qrco,pwo,pwavo,hco,tempco,xland   &
-                          ,po,p_cup,kbcon,ktop,cd,dbyo,clw_all,t_cup,qo,gammao_cup,zuo,qeso_cup   &
-                          ,k22,qo_cup,zqexec,use_excess,ccn,rho,up_massentro,up_massdetro,psum    &
-                          ,psumh,x_add_buoy,vvel2d,vvel1d,zws,entr_rate_2d                        &
-                          ,1,itf,ktf,its,ite, kts,kte,z1,dtime,cnvcf,qes                              )
+      call cup_up_moisture(cumulus,start_level,klcl,ierr,ierrc,zo_cup,qco,qrco,pwo,pwavo,hco,tempco,xland  &
+                          ,po,p_cup,kbcon,ktop,cd,dbyo,clw_all,t_cup,qo,gammao_cup,zuo,qeso_cup            &
+                          ,k22,qo_cup,zq_source,use_excess,ccn,rho,up_massentro,up_massdetro,psum          &
+                          ,psumh,x_add_buoy,vvel2d,vvel1d,zws,entr_rate_2d                                 &
+                          ,1,itf,ktf,its,ite, kts,kte,z1,dtime,cnvcf,qes,elevated_source=elevated_source)
       !
       !-- get melting profile
       !
@@ -2019,10 +2066,11 @@ module module_cu_gf_monan
       !
       !-- updraft moist static energy + momentum budget
       !
-      call get_updraft_profile(cumulus,ave_layer,use_linear_subcl_mf,its,ite,itf,kts,kte,ktf,ierr,start_level&
-                              ,k22,ktop,hkb,hkbo,zqexec,ztexec,x_add_buoy,xland,pgcon,po,u_cup,v_cup,he,heo  &
+      call get_updraft_profile(cumulus,ave_layer,use_linear_subcl_mf,its,ite,itf,kts,kte,ktf,ierr,start_level      &
+                              ,k22,ktop,hkb,hkbo,zq_source,zt_source,x_add_buoy,xland,pgcon,po,u_cup,v_cup,he,heo  &
                               ,he_cup,heo_cup,heso_cup ,hes_cup,p_liq_ice,qrco,us,vs,zuo,up_massdetru        &
-                              ,up_massentru,up_massdetro,up_massentro,hc,uc,vc,hco,cnvcf,hes,heso)
+                              ,up_massentru,up_massdetro,up_massentro,hc,uc,vc,hco,cnvcf,hes,heso            &
+                              ,elevated_source=elevated_source)
       !
       !-- get buoyancy of updrafts
       !
@@ -2086,7 +2134,8 @@ module module_cu_gf_monan
       if( dicycle == 5 .and. adv_trigger == 5 .and. trim(cumulus) == 'deep') then 
           call adv_trigger_check(cumulus,ave_layer,ierr,ierrc,itf,ktf,its,ite,kts,kte,dtime,us,vs & 
                                 ,start_level,k22,klcl,kbcon,ktop,xland,up_massentro,up_massdetro  &
-                                ,zuo,z,zo,t,q,tn_adv,qo_adv,po,z1, psur,tsur,cnvcf,var2d1,ierr_31)
+                                ,zuo,z,zo,t,q,tn_adv,qo_adv,po,z1, psur,tsur,cnvcf,var2d1,ierr_31 &
+                                ,elevated_source=elevated_source)
           do vtp_index = get_num_elements(vec_ok),1,-1;  i = get_data_value(vec_ok,vtp_index)
               if(ierr_31(i) == 31 .and. ierr_24(i) == 24) then
                 ierr(i)=23 ;is_removed = remove(vec_ok, i)
@@ -2237,7 +2286,7 @@ module module_cu_gf_monan
               do vtp_index = get_num_elements(vec_ok),1,-1
                     i = get_data_value(vec_ok,vtp_index)
                     xhc(:,i) = xhes_cup(:,i)
-                    !-note that hkbo already contains the contribuition from ztexec, zqexec and x_add_buoy
+                    !-note that hkbo already contains the contribuition from zt_source, zq_source and x_add_buoy
                     call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),dellah (kts:kte,i)&
                                      ,dellah_aver,k22(i))
                     xhkb(i) = dellah_aver*mbdt(i) + hkbo(i)
@@ -2268,7 +2317,7 @@ module module_cu_gf_monan
                                                          up_massentro(k-1,i)*xh_env_eff(k-1)) / denom
 
                       if(k==start_level(i)+1)  then
-                             x_add = (c_alvl*zqexec(i)+c_cp*ztexec(i)) +  x_add_buoy(i)
+                             x_add = (c_alvl*zq_source(i)+c_cp*zt_source(i)) +  x_add_buoy(i)
                              xhc(k,i)= xhc(k,i) + x_add*up_massentro(k-1,i)/denom
                       endif
                       !                          ------ ice content --------
@@ -2295,7 +2344,8 @@ module module_cu_gf_monan
                   call cup_forcing_ens_deep(itf,ktf,its,ite, kts,kte,ens4,ensdim,ichoice,maxens,maxens2,maxens3 &
                                            ,ierr,k22,kbcon,ktop,xland1,aa0,aa1,xaa0,mbdt,dtime,xf_ens,mconv,qo  &
                                            ,po_cup,omeg,zdo,zuo,pr_ens,edto,tau_ecmwf,aa1_bl,xf_dicycle, xk_x   &
-                                           ,alpha_adv,Q_adv,aa1_radpbl,wlpool_bcon,xf_coldpool,cin1             )
+                                           ,alpha_adv,Q_adv,aa1_radpbl,wlpool_bcon,xf_coldpool,cin1,x_add_buoy  &
+                                           ,zq_source,zt_source,var2d1,var2d2)
 
             if(cumulus == 'mid') &
                   call cup_forcing_ens_mid(aa0,aa1,xaa0,mbdt,dtime,ierr ,po_cup,ktop,k22,kbcon,kpbl,ichoice    &
@@ -2407,7 +2457,7 @@ module module_cu_gf_monan
       if(OUTPUT_SOUND == 1) then
          call SOUND(2,cumulus, int_time, dtime, ens4, itf, its, ite, kts, kte, xlats, xlons, jcol, whoami_all &
                     , z, qes, he, hes, t, q, po, z1, psur, zo, qeso, heo, heso, tn, qo, us, vs, omeg, xz &
-                    , h_sfc_flux, le_sfc_flux, tsur, dx, stochastic_sig, zws, ztexec, zqexec, xland &
+                    , h_sfc_flux, le_sfc_flux, tsur, dx, stochastic_sig, zws, zt_source, zq_source, xland &
                     , kpbl, k22, klcl, kbcon, ktop, aa0, aa1, sig, xaa0, hkb, xmb, pre, edto &
                     , zo_cup, dhdt, rho, zuo, zdo, up_massentro, up_massdetro, outt, outq, outqc, outu, outv)
       endif
@@ -2441,8 +2491,9 @@ module module_cu_gf_monan
                      , outq, outqc, outt, outu, outv, p_liq_ice, po, po_cup, pre, prec_flx, pwdo, pwo, q_cup, q, qcdo, qco &
                      , qeso_cup, qo_cup, qo , qrco, qrs, sc_dn_chem, sc_up_chem, se_chem, se_cup_chem, subten_h, subten_q &
                      , subten_t , t_cup, t, tn, tot_pw_dn_chem, tot_pw_up_chem, up_massentro, up_massdetro, us, vvel1d &
-                     , vvel2d, xmb, z_cup, zdo, zenv, zo, zqexec, zuo, zws,  heso_cup, heo_cup,cumulus,ntimes,LIQ_ICE_NUMBER_CONC&
-                     , wrtgrads)
+                     , vvel2d, xmb, z_cup, zdo, zenv, zo &
+                     , zq_source, zuo, zws,  heso_cup, heo_cup,cumulus,ntimes,LIQ_ICE_NUMBER_CONC&
+                     , wrtgrads,hcot)
       endif
       ! 
       !-- miscelaneous procedures for output and/or debug
@@ -2468,10 +2519,10 @@ module module_cu_gf_monan
          !var2d1(:) = aa1(:)
          !var2d2(:) = aa1_bl(:)
          !var2d1(:) = vshear2(:)
-         !var2d1(:) = entr_rate(:)
+         !var2d1(:) = entr_rate(:)*1000.
          !var2d1(:) = bulk_wshear_factor(:)
          !var2d2(:) = E_tilde(:)
-          var2d2(:) = x_add_buoy(:)
+         !var2d2(:) = x_add_buoy(:)/c_cp
          !if( adv_trigger == 0 .and. convection_tracer == 1) then 
          !   do i=its,itf
          !      var2d2(i) = maxval( buoy_exc(kts:ktop(i),i) )
@@ -2491,8 +2542,8 @@ module module_cu_gf_monan
          !         if(use_pass_cloudvol == 0 ) &
          !         var2d1(i) = var2d1(i) + entr_rate_2d_initial(k,i)*dp
          !   enddo
-            !var2d2(i) = var2d2(i)/trash 
-            !var2d1(i) = var2d1(i)/trash 
+         !   var2d2(i) = var2d2(i)/trash 
+         !   var2d1(i) = var2d1(i)/trash 
          !enddo
       endif
 
@@ -3122,36 +3173,7 @@ module module_cu_gf_monan
       !- at leading edge of the cold pool gust front as a surplus
       !- for the mass flux already determined.
       !-
-      if(convection_tracer == 1 .and. add_coldpool_clos > 0) then 
-         if(add_coldpool_clos == 1 )then
-            do vtp_index = get_num_elements(vec_ok),1,-1
-               i = get_data_value(vec_ok,vtp_index)
-               ke_gf = 0.5*wlpool(i)**2 + 1.0e-6
-               w_cb = c3*sqrt(ke_gf) + c4
-               xf_coldpool(i) = c1 * w_cb * exp (-c2* abs(min(cin1(i),0.))/ke_gf)
-            enddo
-            !if(maxval(xf_coldpool) > 0.1) print*,'xf_coldpool',maxval(xf_coldpool)
-      
-         endif
-         if(add_coldpool_clos == 2 )then
-            do vtp_index = get_num_elements(vec_ok),1,-1
-               i = get_data_value(vec_ok,vtp_index)
-               if(xk(i) >= 0.) cycle
-               xf_coldpool(i) = -(0.5*wlpool(i)**2/tau_ecmwf(i)) /xk(i)
-            enddo
-         endif
-         if(add_coldpool_clos == 3 )then
-            do vtp_index = get_num_elements(vec_ok),1,-1
-               i = get_data_value(vec_ok,vtp_index)
-               ke_gf = 0.5*wlpool(i)**2 + 1.0e-6
-               w_cb = wlpool(i)
-               xf_coldpool(i) = c1 * w_cb * exp (-c2* abs(min(cin1(i),0.))/ke_gf)
-               !if(xf_coldpool(i)> 0.05)&
-               !print*,'xfcp', xf_coldpool(i), w_cb , cin1(i), ke_gf
-            enddo
-            !if(maxval(xf_coldpool) > 0.1) print*,'xf_coldpool',maxval(xf_coldpool)
-         endif
-         if(add_coldpool_clos == 4 )then
+      if(convection_tracer == 1 .and. add_coldpool_clos == 1) then 
             do vtp_index = get_num_elements(vec_ok),1,-1
                i = get_data_value(vec_ok,vtp_index)
                if(xk(i) < 0.) then 
@@ -3161,8 +3183,7 @@ module module_cu_gf_monan
                  xff_mid(i,3)= xff_mid(i,3) + (-(ke_gf/tau_ecmwf(i))/xk(i))
                endif
             enddo
-          endif
-       endif 
+      endif 
    end subroutine cup_forcing_ens_mid
    !------------------------------------------------------------------------------------
    subroutine cup_minimi(array,ks,kend,kt,ierr,itf,ktf,its,ite, kts,kte  )
@@ -3263,11 +3284,14 @@ module module_cu_gf_monan
                              ,xland,po,p_cup,kbcon,ktop,cd,dby,clw_all,t_cup,q,gamma_cup     &
                              ,zu,qes_cup,k22,qe_cup,zqexec,use_excess,ccn,rho,up_massentr    &
                              ,up_massdetr,psum,psumh,x_add_buoy,vvel2d,vvel1d,zws            &
-                             ,entr_rate_2d,itest,itf,ktf,its,ite, kts,kte,z1,dtime,cnvcf,qes )
+                             ,entr_rate_2d,itest,itf,ktf,its,ite, kts,kte,z1,dtime,cnvcf,qes &
+                             ,elevated_source)
 
       implicit none
-      !
       !  on input
+      logical, optional, intent(in) :: elevated_source(:)
+      logical :: point_src
+      !
       integer  ,intent (in   ) ::  use_excess,itest,itf,ktf    &
                                   ,its,ite, kts,kte
       real, intent(in) :: dtime
@@ -3335,7 +3359,10 @@ module module_cu_gf_monan
       !--- get boundary condition for qc
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
-         call get_cloud_bc(name,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),qe_cup (kts:kte,i),qaver,k22(i))
+         point_src=.false.
+         if (present(elevated_source)) point_src=elevated_source(i)
+         call get_cloud_bc(name,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),qe_cup (kts:kte,i),qaver,k22(i) &
+                          ,point_source=point_src)
          qc  (kts:start_level(i),i) = qaver + zqexec(i) + x_add_buoy(i)/c_alvl
          qrc (kts:start_level(i),i) = 0.
       enddo
@@ -3344,6 +3371,8 @@ module module_cu_gf_monan
       if(name == 'shallow' .and. use_linear_subcl_mf == 1) then
          do vtp_index = get_num_elements(vec_ok),1,-1
             i = get_data_value(vec_ok,vtp_index)
+            point_src=.false.
+            if (present(elevated_source)) point_src=elevated_source(i)
             call get_delmix(name,kts,kte,ktf,xland(i),start_level(i),po(kts:kte,i) &
                            ,qe_cup(kts:kte,i), qc(kts:kte,i))
          enddo
@@ -3351,6 +3380,8 @@ module module_cu_gf_monan
       
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
+         point_src=.false.
+         if (present(elevated_source)) point_src=elevated_source(i)
          kii=start_level(i) ; kff=ktop(i)
          if(use_pass_cloudvol == 1) then 
               q_env_eff(kii:kff) = (1.-cnvcf(kii:kff,i))*q(kii:kff,i) + cnvcf(kii:kff,i)*qes(kii:kff,i)
@@ -3557,6 +3588,8 @@ module module_cu_gf_monan
       !--- get back water vapor qc
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
+         point_src=.false.
+         if (present(elevated_source)) point_src=elevated_source(i)
          do k=start_level(i)+1,kbcon(i) + 1
             vs  = 0.
             dz1m= 0.
@@ -3577,11 +3610,14 @@ module module_cu_gf_monan
    subroutine cup_up_moisture_light(name,start_level,klcl,ierr,ierrc,z_cup,qc,qrc,pw,pwav,hc          &
                                    ,tempc,xland,po,p_cup,kbcon,ktop,cd,dby,clw_all,t_cup,q,gamma_cup  &
                                    ,zu,qes_cup,k22,qe_cup,zqexec,use_excess,rho ,up_massentr          &
-                                   ,up_massdetr,psum,psumh,x_add_buoy,itest,itf,ktf,its,ite, kts,kte)
+                                   ,up_massdetr,psum,psumh,x_add_buoy,itest,itf,ktf,its,ite, kts,kte  &
+                                   ,elevated_source)
 
       implicit none
+      !  on input      
+      logical, optional, intent(in) :: elevated_source(:)
+      logical :: point_src
       !
-      !  on input
       integer  ,intent (in   ) ::  use_excess,itest,itf,ktf    &
                                   ,its,ite, kts,kte
       ! cd= detrainment function
@@ -3637,12 +3673,17 @@ module module_cu_gf_monan
       !--- get boundary condition for qc
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
-         call get_cloud_bc(name,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),qe_cup (kts:kte,i),qaver,k22(i))
+         point_src=.false.
+         if (present(elevated_source)) point_src=elevated_source(i)
+         call get_cloud_bc(name,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),qe_cup (kts:kte,i),qaver,k22(i) &
+                          ,point_source=point_src)
          qc (kts:start_level(i),i) = qaver + zqexec(i) + FRACT*x_add_buoy(i)/c_alvl
       enddo
 
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
+         point_src=.false.
+         if (present(elevated_source)) point_src=elevated_source(i)
 
          do k=start_level(i)+1,ktop(i) + 1
 
@@ -3691,6 +3732,8 @@ module module_cu_gf_monan
       !- get back water vapor qc
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
+         point_src=.false.
+         if (present(elevated_source)) point_src=elevated_source(i)
          do k=kts,ktop(i)+1
             qc(k,i)= qc(k,i)-qrc(k,i)
          enddo
@@ -4268,20 +4311,294 @@ module module_cu_gf_monan
       !print*,trim(integ_interval),maxval(AA0),minval(AA0)
    end subroutine cup_up_cape_cin
    !------------------------------------------------------------------------------------
+   subroutine cup_cloud_limits2(cumulus,ierrc,ierr,cap_inc,cap_max_in,heo_cup,heso_cup,qo_cup &
+                               ,qeso_cup,po,po_cup,z_cup,heo,hkbo,qo,qeso,entr_rate_2d,hcot   &
+                               ,k22,kbmax,klcl,kbcon,ktop,depth_neg_buoy,frh                  &
+                               ,start_level_,max_ktop,zqexec,ztexec,x_add_buoy                &
+                               ,xland,cnvcf,heso,wlpool,itf,ktf,its,ite,kts,kte               &
+                               ,var2d1,buoy_exc,kpbl,omeg,rho,t,tn_adv,qo_adv,dtime,dx        &
+                               ,elevated_source,elevated_dq,elevated_dt)
+      implicit none
+      logical, intent(out) :: elevated_source(:)
+      real, intent(out) :: elevated_dq(:),elevated_dt(:)
+      character *(*)            ,intent (in   ) :: cumulus
+      character(len=128)        ,intent (inout) :: ierrc(:)
+      integer                   ,intent (in   ) :: itf,ktf,its,ite, kts,kte
+      real                      ,intent (in   ) :: dtime
+      integer, dimension (:)    ,intent (in   ) :: kbmax,max_ktop,kpbl
+      integer, dimension (:)    ,intent (inout) :: kbcon,ierr,ktop,klcl,k22,start_level_
+      real,    dimension (:,:)  ,intent (inout) :: heo_cup,heso_cup,po_cup,z_cup,heo &
+                                                  ,qo_cup,qeso_cup,po,qo,qeso,heso,buoy_exc
+      real,    dimension (:)    ,intent (in   ) :: cap_max_in,cap_inc,xland,wlpool
+      real,    dimension (:)    ,intent (in   ) :: zqexec,ztexec,x_add_buoy,dx
+      real,    dimension (:)    ,intent (inout) :: hkbo,depth_neg_buoy,frh,var2d1
+      real,    dimension (:,:)  ,intent (in   ) :: entr_rate_2d,cnvcf,rho,t,tn_adv,qo_adv
+      real,    dimension (:,:)  ,intent (inout) :: hcot
+      real,    dimension (:,:,:),intent (in   ) :: omeg
+
+      !  local variables in this routine
+      real, parameter :: cap_max_wlpool = 0.0 , pbl_ave_rho = 1.0 , w_large_scale_lim = 1.e-2 &
+                        ,tau = 200. & ! forcing time scale (sec)
+                        ,g0  = 5000.*5000.     ! km^2 reference
+
+      real            :: Z_overshoot !--- height of cloud overshoot is 10% higher than the LNB.
+                                     !--- Typically it can 2 - 2.5km higher, but it depends on
+                                     !--- the severity of the thunderstorm.
+      integer                      ::   i,k,vtp_index,loc1,next_k22
+      integer, dimension (its:ite) ::   start_level
+      real                         ::   dz, denom, min_deep_top, cloud_depth &
+                                       ,w_large_scale, grid_factor, mse_add
+      real   , dimension (its:ite) ::   x_add,cap_max, local_ierr
+      real   , dimension (kts:kte,its:ite) ::   h_env_eff
+
+      logical :: retry_accepted
+      integer :: retry_reason,retry_source,retry_base,retry_top
+      real :: retry_profile(kts:kte)
+
+      elevated_source=.false.;elevated_dq=0.;elevated_dt=0.
+      ktop       (:) = kts
+      kbcon      (:) = kts
+      cap_max    (:) = cap_max_in(:) + cap_max_wlpool * (0.5*wlpool(:)**2)*pbl_ave_rho
+      x_add      (:) = c_alvl*zqexec(:) + c_cp*ztexec(:) + x_add_buoy(:)
+      start_level(:) = start_level_(:)
+      
+      local_ierr = 0
+
+      if(use_pass_cloudvol == 1) then
+           h_env_eff(:,:) = (1.-cnvcf(:,:))*heo(:,:) + cnvcf(:,:)*heso(:,:)
+      else
+           h_env_eff(:,:) = heo(:,:)
+      endif
+      !
+      !--- Determine the level of convective cloud base  - kbcon - for near surface air parcels
+      !
+      loop0: do vtp_index = get_num_elements(vec_ok),1,-1 ; i = get_data_value(vec_ok,vtp_index)
+         hcot(kts:start_level(i),i) = hkbo(i) ! assumed no entrainment between kts:start_level(i)
+
+         loop1:  do while(ierr(i) == 0)
+            ! Each source parcel gets an independent cloud-base search.
+            ! A failed previous source must not force this source to fail.
+            next_k22 = 0
+
+            kbcon(i)=start_level(i)
+            do k=start_level(i)+1, ktf
+               dz        = z_cup(k,i)-z_cup(k-1,i)
+               denom     = 1.+0.5*entr_rate_2d(k-1,i)*dz
+               hcot(k,i) = ( (1.-0.5*entr_rate_2d(k-1,i)*dz)*hcot      (k-1,i)     &
+                                   + entr_rate_2d(k-1,i)*dz *h_env_eff (k-1,i) ) / denom
+               
+               if(k==start_level(i)+1) hcot(k,i) = hcot(k,i) + x_add(i)*entr_rate_2d(k-1,i)*dz/denom
+            enddo
+            
+            loop2: do while (hcot(kbcon(i),i) < heso_cup(kbcon(i),i))                      
+                      kbcon(i) = kbcon(i) + 1
+                      if(kbcon(i) > kpbl(i)) then 
+                         next_k22 = 1 ; exit loop2
+                      endif
+            enddo loop2
+      
+            if(next_k22 == 0) cycle loop0
+            
+            start_level(i)=start_level(i)+1
+            
+            if( start_level(i) > kpbl(i) ) then
+                  ierr(i)=3
+                  ierrc(i)="could not find reasonable kbcon in cup_kbcon : above kpbl"
+                  exit loop1
+            endif            
+
+            !- if am here -> kbcon not found for air parcels from k22 level and inside the PBL
+            k22(i)=k22(i)+1
+            !- get new hkbo
+            call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),heo_cup (kts:kte,i) &
+                             ,hkbo (i),k22(i),x_add(i))
+            hcot(start_level(i),i)=hkbo (i)
+
+         enddo loop1
+      enddo loop0
+
+      !
+      !--- Determine the level of convective cloud base (kbcon) for elevated convection
+      !--- loop over only the columns tagged with ierr=3
+      loop10: do vtp_index = get_num_elements(vec_ok),1,-1 ; i = get_data_value(vec_ok,vtp_index)
+             
+              if (ierr(i) == 3) then
+                    local_ierr(i) = 3
+                    if(kbmax(i) <= kpbl(i)) then
+                       ierr(i)=333 ; is_removed = remove(vec_ok, i) ; cycle loop10
+                    endif
+                    !--for checking
+                    !heo_cup(14,i) = heo_cup(14,i) * 2. => maxloc = 14 
+                    !
+                    call local_max(kbmax(i)+1 -(kpbl(i)+1) + 1,heo_cup(kpbl(i)+1:kbmax(i)+1,i),loc1)
+                    !-- no local max found
+                    if(loc1 == -999) then
+                       ierr(i)=334 ; is_removed = remove(vec_ok, i)                           
+                       ierrc(i)="could not find reasonable kbcon in cup_kbcon : above kbmax"
+                       cycle loop10
+                    endif
+                    !
+                    !- if I am here, a local max of MSE below kbmax and above PBL was found   
+                    start_level(i) = loc1 + kpbl(i)
+
+                    !-- get the large scale vertical velocity for triggering
+                    w_large_scale = - 0.3333*( omeg(max(start_level(i)-1,kts),i,1) + omeg(start_level(i),i,1) + &
+                                               omeg(    start_level(i)+1     ,i,1) ) / (c_grav * rho(start_level(i),i))
+
+                    if(w_large_scale < w_large_scale_lim .and. wlpool(i) < w_large_scale_lim) then
+                        ierr(i)=335 ; is_removed = remove(vec_ok, i) 
+                        ierrc(i)="could not find reasonable kbcon : large scale W not positive"
+                        cycle loop10
+                    endif
+                    !--- resolution factor (Park et al 2024)
+                    grid_factor = max(dx(i)*dx(i),g0)/g0 - 1.0
+
+                    !--- perturbation of MSE driven by external mesoscale flow (Park et al 2024)
+                    mse_add = c_alvl*(qo_adv(start_level(i),i) - qo(start_level(i),i) ) + & ! think about 3layers average
+                              c_cp  *(tn_adv(start_level(i),i) -  t(start_level(i),i) )
+                     
+                    mse_add = mse_add * grid_factor * tau / dtime
+                    !
+                    ! -- save for later use.
+                    elevated_dq(i)=(qo_adv(start_level(i),i)-qo(start_level(i),i))*grid_factor*tau/dtime
+                    elevated_dt(i)=(tn_adv(start_level(i),i)-t(start_level(i),i)) *grid_factor*tau/dtime
+                    elevated_source(i)=.true.
+                    
+                    !--- total perturbation 
+                    x_add(i) = x_add(i) + mse_add
+                    !                   
+                    !--- MSE for air parcel's probe
+                    hcot(kts:start_level(i),i) = heo_cup (start_level(i),i) + x_add(i)
+                    
+                    !- reset ierr to 0
+                    ierr(i)=0
+                    !- find a potential kbcon
+                    kbcon(i)=start_level(i)
+                    do k=start_level(i)+1, ktf
+                       dz    = z_cup(k,i)-z_cup(k-1,i)
+                       denom = 1.+0.5*entr_rate_2d(k-1,i)*dz
+                       hcot(k,i)= ( (1.-0.5*entr_rate_2d(k-1,i)*dz)*hcot      (k-1,i)     &
+                                          + entr_rate_2d(k-1,i)*dz *h_env_eff (k-1,i) ) / denom
+                       
+                       if(k==start_level(i)+1) hcot(k,i) = hcot(k,i) + x_add(i)*entr_rate_2d(k-1,i)*dz/denom
+
+                    enddo
+
+                    loop11: do while (hcot(kbcon(i),i) < heso_cup(kbcon(i),i))
+                       kbcon(i)=kbcon(i)+1
+                       if(kbcon(i) > kbmax(i)) then
+                          ierr(i)=336 ;  is_removed = remove(vec_ok, i) ! now remove this column definetively
+                          ierrc(i)="could not find reasonable kbcon in cup_kbcon : above kbmax"
+                          exit loop11
+                       endif
+                    enddo loop11               
+              endif
+      enddo loop10
+
+
+! --- Test if air parcel has enough energy (cap_max) to reach the positive buoyant region
+!
+!      loop3: do vtp_index = get_num_elements(vec_ok),1,-1 ; i = get_data_value(vec_ok,vtp_index)
+!                 !---     cloud base pressure and max moist static energy pressure
+!                 !---     i.e., the depth (in mb) of the layer of negative buoyancy
+!                 depth_neg_buoy(i) = - (po_cup(kbcon(i),i)-po_cup(start_level(i),i))
+!                 !--- test if the air parcel has enough energy to reach the positive buoyant region
+!                 if(cap_max(i) >= depth_neg_buoy(i)) cycle loop3
+!                 ierr(i)=30 ; is_removed = remove(vec_ok, i)
+!                 ierrc(i)="not  enough energy to reach the positive buoyant region in cup_cloud_limits"
+!
+!      enddo loop3 
+      !
+      !--- Determine the level of neutral buoyancy - ktop
+      !
+      loop4: do vtp_index = get_num_elements(vec_ok),1,-1 ; i = get_data_value(vec_ok,vtp_index)
+               do k=kbcon(i)+1,ktf-1
+                  if(hcot(k,i) < heso_cup(k,i))then
+                    ktop(i) = k ; cycle loop4
+                  endif
+               enddo
+      enddo loop4
+      !
+      !--- check cloud top for deep convection
+      !
+      if(cumulus == 'deep') then
+            min_deep_top=500. ! mbar 
+            if(icumulus_gf(mid) == OFF) min_deep_top=600. ! mbar            
+            do vtp_index = get_num_elements(vec_ok),1,-1 ; i = get_data_value(vec_ok,vtp_index)            
+               cloud_depth =  po_cup(kbcon(i),i)-po_cup(ktop(i),i)
+               if(po_cup(ktop(i),i) > min_deep_top .or. cloud_depth < min_cloud_depth ) then
+                  ! One elevated retry BEFORE removing this column from vec_ok.
+                  ! local_ierr/=0 means the existing elevated fallback was already tried.
+                  if (local_ierr(i)==0.) then
+                     call retry_elevated_after_code33(kts,kte,ktf,kpbl(i),kbmax(i), &
+                          z_cup(:,i),po_cup(:,i),h_env_eff(:,i),heso_cup(:,i), &
+                          heo_cup(:,i),entr_rate_2d(:,i), &
+                          c_alvl*(qo_adv(:,i)-qo(:,i))+c_cp*(tn_adv(:,i)-t(:,i)), &
+                          c_alvl*zqexec(i)+c_cp*ztexec(i)+x_add_buoy(i), &
+                          dx(i),dtime,min_deep_top,min_cloud_depth, &
+                          retry_accepted,retry_reason,retry_source,retry_base, &
+                          retry_top,retry_profile)
+                     if (retry_accepted) then
+                        start_level(i)=retry_source
+                        grid_factor=max(dx(i)*dx(i),g0)/g0-1.
+                        elevated_dq(i)=(qo_adv(retry_source,i)-qo(retry_source,i)) &
+                                       *grid_factor*tau/dtime
+                        elevated_dt(i)=(tn_adv(retry_source,i)-t(retry_source,i)) &
+                                       *grid_factor*tau/dtime
+                        elevated_source(i)=.true.
+                        start_level_(i)=retry_source;k22(i)=retry_source
+                        hkbo(i)=retry_profile(retry_source)
+                        kbcon(i)=retry_base;ktop(i)=retry_top
+                        hcot(kts:ktf,i)=retry_profile(kts:ktf)
+                        ierr(i)=0;ierrc(i)=''
+                        cycle
+                     endif
+                  endif
+                  ! Preserve code 33 for an unsuccessful code-33 retry.
+                  ! retry_reason is available for optional additional diagnostics.
+                  ierr(i)=33 ; is_removed = remove(vec_ok, i)
+                  ierrc(i)='cloud top or cloud_depth too low for deep' 
+               endif
+               if (ierr(i)==0) then
+                  start_level_(i)=start_level(i)
+                  if (elevated_source(i)) then
+                     k22(i)=start_level(i)
+                     hkbo(i)=hcot(start_level(i),i)
+                  endif
+               else
+                  elevated_source(i)=.false.;elevated_dq(i)=0.;elevated_dt(i)=0.
+               endif
+            enddo
+            !
+            !--- apply overshoot 
+            if(overshoot > 1.e-6) then
+              loop5: do vtp_index = get_num_elements(vec_ok),1,-1 ; i = get_data_value(vec_ok,vtp_index)                         
+                         Z_overshoot = (1. + overshoot) * z_cup(ktop(i),i)
+                         do k=ktop(i)+1,ktf-1
+                              if(Z_overshoot <= z_cup(k,i)) then
+                                    ktop(i) = min(k, max_ktop(i)); cycle loop5
+                              endif
+                         enddo                         
+               enddo loop5
+            endif
+      endif
+      where (ierr/=0)
+         elevated_source=.false.;elevated_dq=0.;elevated_dt=0.
+      endwhere
+   end subroutine cup_cloud_limits2
+   !------------------------------------------------------------------------------------
    subroutine cup_cloud_limits(cumulus,ierrc,ierr,cap_inc,cap_max_in,heo_cup,heso_cup,qo_cup &
                               ,qeso_cup,po,po_cup,z_cup,heo,hkbo,qo,qeso,entr_rate_2d,hcot   &
                               ,k22,kbmax,klcl,kbcon,ktop,depth_neg_buoy,frh                  &
-                              ,start_level_,use_excess,max_ktop,zqexec,ztexec,x_add_buoy     &
-                              ,xland,cnvcf,heso,wlpool,overshoot,itf,ktf,its,ite,kts,kte     &
+                              ,start_level_,max_ktop,zqexec,ztexec,x_add_buoy                &
+                              ,xland,cnvcf,heso,wlpool,itf,ktf,its,ite,kts,kte               &
                               ,var2d1,buoy_exc)
-
       implicit none
       character *(*)            ,intent (in   ) :: cumulus
       character(len=128)        ,intent (inout) :: ierrc(:)
-      integer                   ,intent (in   ) :: itf,ktf,its,ite, kts,kte,use_excess
+      integer                   ,intent (in   ) :: itf,ktf,its,ite, kts,kte
       integer, dimension (:)    ,intent (in   ) :: kbmax,start_level_,max_ktop
       integer, dimension (:)    ,intent (inout) :: kbcon,ierr,ktop,klcl,k22
-      real                                      :: overshoot
       real,    dimension (:,:)  ,intent (in   ) :: heo_cup,heso_cup,po_cup,z_cup,heo &
                                                   ,qo_cup,qeso_cup,po,qo,qeso,heso,buoy_exc
       real,    dimension (:)    ,intent (in   ) :: cap_max_in,cap_inc,xland,wlpool
@@ -4297,7 +4614,7 @@ module module_cu_gf_monan
                                                   !--- the severity of the thunderstorm.
       integer                      ::   i,k,vtp_index,icount
       integer, dimension (its:ite) ::   start_level
-      real                         ::   dz, denom, min_deep_top, cloud_depth    
+      real                         ::   dz, denom, min_deep_top, cloud_depth
       real   , dimension (its:ite) ::   x_add,cap_max
       real   , dimension (kts:kte,its:ite) ::   h_env_eff
 
@@ -4349,12 +4666,11 @@ module module_cu_gf_monan
             depth_neg_buoy(i) = - (po_cup(kbcon(i),i)-po_cup(start_level(i),i))
 
             !- test if the air parcel has enough energy to reach the positive buoyant region
-            !print*,'x=',cap_max(i),depth_neg_buoy(i)
 
             if(cap_max(i) >= depth_neg_buoy(i)) cycle loop0
             
             icount = icount + 1
-            if(cumulus == 'deep') var2d1(i) = icount
+            !if(cumulus == 'deep') var2d1(i) = icount
             !
             !if(cap_max(i) < depth_neg_buoy(i) .and. icount > 10) then
             !               ierr(i)=30 ; is_removed = remove(vec_ok, i)
@@ -4362,6 +4678,7 @@ module module_cu_gf_monan
             !               cycle loop0
             !endif
             !---
+            go to 333
             if(convection_tracer == 1) then
                   if(cap_max(i) < depth_neg_buoy(i) .and. buoy_exc(kbcon(i),i) < mx_buoy1) then
                         ierr(i)=30 ; is_removed = remove(vec_ok, i)
@@ -4377,6 +4694,7 @@ module module_cu_gf_monan
                         cycle loop0
                   endif
             endif
+            333 continue
             !
             !
             !- if am here -> kbcon not found for air parcels from k22 level
@@ -4627,7 +4945,7 @@ module module_cu_gf_monan
       integer                          :: i,k,n,ncount,zmax,kk,kqmx,ktmx,vtp_index
       real                             :: outtes,ddtes,dtt,dtq,dtqc &
                                          ,dtpw,prerate,fixouts,dp   &
-                                         ,xfixQ,xfixT,dtts,dtqs,fsum, rcount,temp2theta
+                                         ,xfixQ,xfixT,dtts,dtqs,fsum, rcount,temp2theta, xmb_Land,xmb_Ocean
       real,    dimension (its:ite)     :: xmb_ave,xmbmax
       real,    dimension (8)           :: tend1d
       !
@@ -4662,15 +4980,30 @@ module module_cu_gf_monan
       !--- calculate ensemble average mass fluxes
       !
       if(cumulus == 'deep') then
-         do vtp_index = get_num_elements(vec_ok),1,-1
+        if(ichoice == -999) then
+          do vtp_index = get_num_elements(vec_ok),1,-1; i = get_data_value(vec_ok,vtp_index)
+            xmb_Land  = 0.5*(xf_ens(i,7)+xf_ens(i,10))
+            xmb_Ocean = xf_ens(i,7)
+            xmb_ave(i)= (1.-xland1(i))*xmb_Land + xland1(i)*xmb_Ocean
+          enddo
+        else
+          do vtp_index = get_num_elements(vec_ok),1,-1
             i = get_data_value(vec_ok,vtp_index)
             xmb_ave(i)=0.
+            fsum=0.
             do n=1,maxens3
+                  !--- not including closure 4 brown(1979) Frank-cohen(199x)
+                  if((n .ge. 4 .and. n .le. 6 ) .or. n==14) cycle
+                  !--- not including closure 1 Grell (1993)
+                  if((n .ge. 1 .and. n .le. 3 ) .or. n==16) cycle
+
                   xmb_ave(i)=xmb_ave(i)+xf_ens(i,n)
+                  fsum=fsum+1.
             enddo
             !- 'ensemble' average mass flux
-            xmb_ave(i)=xmb_ave(i)/float(maxens3)
-         enddo
+            xmb_ave(i)=xmb_ave(i)/fsum
+          enddo
+        endif 
 
       !- mid (congestus type) convection
       elseif(cumulus=='mid') then
@@ -4839,7 +5172,7 @@ module module_cu_gf_monan
                                   ,maxens2,maxens3,ierr,k22,kbcon,ktop,xland,aa0,aa1,xaa0      &
                                   ,mbdt,dtime,xf_ens,mconv,qo,p_cup,omeg,zd,zu,pr_ens,edt      &
                                   ,tau_ecmwf,aa1_bl,xf_dicycle,xk_x,alpha_adv,Q_adv,aa1_radpbl &
-                                  ,wlpool,xf_coldpool,cin1)
+                                  ,wlpool,xf_coldpool,cin1,x_add_buoy,zqexec,ztexec,var2d1,var2d2)
 
       implicit none
       integer  ,intent (in   ) :: itf,ktf,its,ite, kts,kte,ens4
@@ -4863,7 +5196,7 @@ module module_cu_gf_monan
       ! iact_gr_old = flag to tell where convection was active
       ! kbcon       = LFC of parcel from k22
       ! k22         = updraft originating level
-      ! ichoice       = flag if only want one closure (usually set to zero!)
+      ! ichoice     = flag if only want one closure (usually set to zero!)
       ! name        = deep or shallow convection flag
       !
       real,    dimension (:,:)    ,intent (inout)  :: pr_ens
@@ -4872,7 +5205,9 @@ module module_cu_gf_monan
       real,    dimension (:,:,:)  ,intent (in   )  :: omeg
       real,    dimension (:)      ,intent (in   )  :: xaa0
       real,    dimension (:)      ,intent (in   )  :: aa1,edt,xland
-      real,    dimension (:)      ,intent (inout)  :: mconv
+      real,    dimension (:)      ,intent (in   ) :: zqexec,ztexec
+
+      real,    dimension (:)      ,intent (inout)  :: mconv,var2d1,var2d2
       real,    dimension (:)      ,intent (in   )  :: aa0
       real,    dimension (:)      ,intent (in   )  :: mbdt
       real                        ,intent (in   )  :: dtime
@@ -4880,22 +5215,20 @@ module module_cu_gf_monan
       integer, dimension (:)      ,intent (inout)  :: ierr
       integer                     ,intent (in   )  :: ichoice
 
-      real,    dimension (:)      ,intent(in)      :: aa1_bl,tau_ecmwf,alpha_adv&
-                                                     ,Q_adv,aa1_radpbl,wlpool,cin1
+      real,    dimension (:)      ,intent(in)      :: aa1_bl,tau_ecmwf,alpha_adv &
+                                                     ,Q_adv,aa1_radpbl,wlpool,cin1,x_add_buoy
       real,    dimension (:)      ,intent(inout)   :: xf_dicycle,xk_x,xf_coldpool
-     
+
       !
       !  local variables in this routine
       !
       integer                          :: i,k,kk,nall,n,ne,nens,nens3,vtp_index
       real                             :: xff_dicycle
       real                             :: a1,a_ave,xff0,xomg,KE_gf,W_cb
-      real, parameter                  :: c1 = 0.06, c2 = 1., c3 = 0.28,  c4 = 0.0 !0.64 
+      real, parameter                  :: c1 = 0.06, c2 = 1., c3 = 0.28,  rho_pbl = 1.0 , tun = 0.25
       real, dimension (1:maxens3)      :: xff_ens3
       real, dimension (its:ite)        :: xk
-      real, dimension (its:ite)        :: ens_adj
       !
-      ens_adj(:)=1.
       xf_ens(:,1:16)= 0.
       !--- LARGE SCALE FORCING
       !
@@ -4929,6 +5262,9 @@ module module_cu_gf_monan
          do k=kbcon(i),ktop(i)
              mconv(i)=mconv(i)+omeg(k,i,1)*(qo(k+1,i)-qo(k,i))/c_grav
          enddo
+         !-- adding perturbation to the moisture convergence term
+         mconv(i)=mconv(i)+omeg(kbcon(i),i,1)*zqexec(i)/c_grav
+         mconv(i)=mconv(i)+omeg(kbcon(i),i,1)*x_add_buoy(i)/(c_alvl * c_grav)
 
          mconv(i)  = max(0., mconv(i))
          xff_ens3(7) = mconv(i)
@@ -4942,7 +5278,6 @@ module module_cu_gf_monan
          xff_ens3(11)= xff_ens3(10)
          xff_ens3(12)= xff_ens3(10)
          xff_ens3(13)= xff_ens3(10)
-
          !
          if(ichoice == 0)then
             if(xff0 < 0.)then
@@ -4950,11 +5285,6 @@ module module_cu_gf_monan
                xff_ens3( 2)=0.
                xff_ens3( 3)=0.
                xff_ens3(16)=0.
-
-               xff_ens3(10)=0.
-               xff_ens3(11)=0.
-               xff_ens3(12)=0.
-               xff_ens3(13)=0.
             endif
          endif
 
@@ -5001,7 +5331,6 @@ module module_cu_gf_monan
             xf_ens(i,13)= 0.
          endif
 
-
          if(ichoice.ge.1)then
             xf_ens(i,1:16) =xf_ens(i,ichoice)
          endif
@@ -5044,47 +5373,33 @@ module module_cu_gf_monan
       !- at leading edge of the cold pool gust front as a surplus
       !- for the mass flux already determined.
       !-
-      if(convection_tracer == 1 .and. add_coldpool_clos > 0) then 
-         if(add_coldpool_clos == 1 )then
-            do vtp_index = get_num_elements(vec_ok),1,-1
-               i = get_data_value(vec_ok,vtp_index)
-               ke_gf = 0.5*wlpool(i)**2 + 1.0e-6
-               w_cb = c3*sqrt(ke_gf) + c4
-               xf_coldpool(i) = c1 * w_cb * exp (-c2* abs(min(cin1(i),0.))/ke_gf)
-            enddo
-            !if(maxval(xf_coldpool) > 0.1) print*,'xf_coldpool',maxval(xf_coldpool)
-         endif
-         if(add_coldpool_clos == 2 )then
-            do vtp_index = get_num_elements(vec_ok),1,-1
-               i = get_data_value(vec_ok,vtp_index)
-               if(xk(i) >= 0.) cycle
-               xf_coldpool(i) = -(0.5*wlpool(i)**2/tau_ecmwf(i)) /xk(i)
-            enddo
-         endif
-         if(add_coldpool_clos == 3 )then
-            do vtp_index = get_num_elements(vec_ok),1,-1
-               i = get_data_value(vec_ok,vtp_index)
-               ke_gf = 0.5*wlpool(i)**2 + 1.0e-6
-               w_cb = wlpool(i)
-               xf_coldpool(i) = c1 * w_cb * exp (-c2* abs(min(cin1(i),0.))/ke_gf)
-               !if(xf_coldpool(i)> 0.05)&
-               !print*,'xfcp', xf_coldpool(i), w_cb , cin1(i), ke_gf
-            enddo
-            !if(maxval(xf_coldpool) > 0.1) print*,'xf_coldpool',maxval(xf_coldpool)
-         endif
-         if(add_coldpool_clos == 4 )then
-            do vtp_index = get_num_elements(vec_ok),1,-1
-               i = get_data_value(vec_ok,vtp_index)
+      if(convection_tracer == 1 .and. add_coldpool_clos == 1) then 
+         if(ichoice == 10 .or. ichoice == 0)then
+            do vtp_index = get_num_elements(vec_ok),1,-1 ; i = get_data_value(vec_ok,vtp_index)
                if(xk(i) < 0.) then 
                  ke_gf = 0.5*wlpool(i)**2 + 1.0e-6
                  w_cb  = wlpool(i) * exp (-c2* abs(min(cin1(i),0.))/ke_gf)
                  ke_gf = 0.5*w_cb**2.
                  xf_ens(i,10)    = xf_ens(i,10) + (-(ke_gf/tau_ecmwf(i))/xk(i))
                  xf_ens(i,11:13) = xf_ens(i,10)
-                 if(ichoice.ge.1) xf_ens(i,1:16) = xf_ens(i,ichoice)
+                 if(ichoice == 10) xf_ens(i,1:16) = xf_ens(i,ichoice)
                endif
             enddo
          endif
+         if(ichoice == 7 .or. ichoice == 0)then
+            do vtp_index = get_num_elements(vec_ok),1,-1 ; i = get_data_value(vec_ok,vtp_index)
+                 ke_gf = 0.5*wlpool(i)**2 + 1.0e-6
+                 w_cb  = wlpool(i) * exp (-c2* abs(min(cin1(i),0.))/ke_gf)
+                 w_cb  = tun * rho_pbl * w_cb * x_add_buoy(i) / c_alvl 
+                 a1    = max(1.e-3,pr_ens(i,7))
+                 var2d1(i) = w_cb/a1     ! for output purposes only, not used in the model
+                 var2d2(i) = xf_ens(i,7) ! for output purposes only, not used in the model
+                 xf_ens(i,7  ) = xf_ens(i,7) + w_cb/a1
+                 xf_ens(i,8:9) = xf_ens(i,7)
+                 xf_ens(i,15 ) = xf_ens(i,7)
+                 if(ichoice == 7) xf_ens(i,1:16) = xf_ens(i,ichoice)
+            enddo
+         endif         
       endif 
    end subroutine cup_forcing_ens_deep
    !------------------------------------------------------------------------------------
@@ -6198,8 +6513,8 @@ module module_cu_gf_monan
          ,add_coldpool_clos,add_coldpool_trig,n_cldrop                            &
          ,output_sound,use_pass_cloudvol,use_lcl_ctrl_entr,use_rhu_ctrl_entr      &
          ,cum_min_cloud_depth,use_sub3d,cum_fr_min_entr,use_shear_ctrl_entr       &
-         ,use_cwv_ctrl_entr,adv_trigger,dcape_threshold,use_cold_start            &
-         ,cum_min_up_cld_frc
+         ,use_cwv_ctrl_entr,adv_trigger,dcape_threshold                           &
+         ,cum_min_up_cld_frc,use_elev_conv
 
       if(present(IO_NODE)) then 
          local_io_node = IO_NODE
@@ -6273,6 +6588,7 @@ module module_cu_gf_monan
          print*, 't_star             ' , real(cum_t_star         ,4)
          print*, 'cap_maxs           ' , real(cap_maxs           ,4)
          print*, 'moist_trigger      ' , moist_trigger
+         print*, 'use_elev_conv      ' , use_elev_conv
          print*, 'tau_deep,tau_mid   ' , real(tau_deep,4),real(tau_mid,4)
          print*, 'sgs_w_timescale    ' , sgs_w_timescale
          print*, 'convection_tracer  ' , convection_tracer
@@ -6290,7 +6606,6 @@ module module_cu_gf_monan
          print*, 'use_cwv_ctrl_entr  ' , use_cwv_ctrl_entr
          print*, 'adv_trigger        ' , adv_trigger
          print*, 'dcape_threshold    ' , dcape_threshold
-         print*, 'use_cold_start     ' , use_cold_start
          print*,'!--- controls rainfall evaporation'
          print*, 'use_rebcb          ' , use_rebcb
          print*, 'downdraft          ' , downdraft
@@ -6738,7 +7053,7 @@ module module_cu_gf_monan
       integer  ,intent (out  ), dimension(:)   :: kbmax,kdet,k22,kstabm
       
       !-local vars
-      integer :: i,k,start_k22,vtp_index
+      integer :: i,k,start_k22,vtp_index,k23
 
        
       kbmax  (:) = kts
@@ -6790,6 +7105,8 @@ module module_cu_gf_monan
          i = get_data_value(vec_ok,vtp_index)
          
          k22(i)=maxloc(heo_cup(start_k22:kbmax(i)+1,i),1)+start_k22-1
+         !k23   =maxloc(heo_cup(k22(i)+1 :kbmax(i)+1,i),1)+k22(i)
+         !print*,'maxloc k22',k22(i),k23
          k22(i)=max(k22(i),start_k22)
          if(cumulus == 'shallow') then
             k22(i)=min(2,k22(i))
@@ -6858,8 +7175,13 @@ module module_cu_gf_monan
    end subroutine get_edt  
    !---------------------------------------------------------------------------------------------------
    subroutine get_lcl(cumulus,convection_tracer,use_memory,ave_layer,its,ite,itf,kts,kte,ktf,ierr &
-                     ,x_add_buoy,zqexec,ztexec,xland,po,t_cup,p_cup,z_cup,q_cup,k22,klcl,zlcl_sfc)
+                     ,x_add_buoy,zqexec,ztexec,xland,po,t_cup,p_cup,z_cup,q_cup,k22,klcl,zlcl_sfc, &
+      elevated_source, &
+      only_elevated)
       implicit none
+      logical, optional, intent(in) :: only_elevated
+      logical, optional, intent(in) :: elevated_source(:)
+      logical :: point_src
       character*(*), intent (in)             :: cumulus
       integer  ,intent (in )                 :: itf,ktf, its,ite, kts,kte
       integer  ,intent (in )                 :: convection_tracer, use_memory
@@ -6868,36 +7190,53 @@ module module_cu_gf_monan
       real     ,intent (in ), dimension(:)   :: xland,x_add_buoy,zqexec,ztexec
       real     ,intent (in ), dimension(:,:) :: t_cup,p_cup,z_cup,po,q_cup
 
-      integer  ,intent (out), dimension(:)   :: klcl
-      real     ,intent (out), dimension(:)   :: zlcl_sfc
+      integer  ,intent (inout), dimension(:) :: klcl
+      real     ,intent (inout), dimension(:) :: zlcl_sfc
 
       real :: tlll,plll,rlll,tlcl,plcl,dzlcl,zlll,x_add
       integer :: i,k,vtp_index
       !--default value
-      klcl(:) = k22(:)
+      if (present(only_elevated)) then
+         if (.not.only_elevated) klcl(:)=k22(:)
+      else
+         klcl(:)=k22(:)
+      endif
 
       !-- tlll, rlll,plll - temp, water vapor and pressure of the source air parcel
       ! do i=its,itf  
       !   if(ierr(i) /= 0) cycle
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
+         point_src=.false.
+         if (present(elevated_source)) point_src=elevated_source(i)
+         if (present(only_elevated)) then
+            if (only_elevated .and. .not.point_src) cycle
+         endif
+         klcl(i)=k22(i)
            
          if( cumulus == 'deep' .and. convection_tracer == 1 .and. use_memory == 333) then
               x_add =  x_add_buoy(i)/c_alvl
          else
               x_add = max(0.,zqexec(i))
+              if (point_src) x_add=zqexec(i)
          endif
 
-         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),q_cup (kts:kte,i),rlll,k22(i),x_add)
+         if (point_src) x_add=zqexec(i)+x_add_buoy(i)/c_alvl
+         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),q_cup (kts:kte,i),rlll,k22(i),x_add, &
+      point_source=point_src)
            
          if( cumulus == 'deep' .and. convection_tracer == 1 .and. use_memory == 333) then
               x_add = 0.
          else
               x_add = max(0.,ztexec(i))
+              if (point_src) x_add=ztexec(i)
          endif
 
-         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),t_cup (kts:kte,i),tlll,k22(i),x_add)
-         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),p_cup (kts:kte,i),plll,k22(i))
+         if (point_src) x_add=ztexec(i)
+         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),t_cup (kts:kte,i),tlll,k22(i),x_add, &
+      point_source=point_src)
+         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),p_cup (kts:kte,i),plll,k22(i), &
+      point_source=point_src)
 
          call calc_lcl(tlll,100.*plll,rlll,tlcl,plcl,dzlcl)
          
@@ -6905,7 +7244,8 @@ module module_cu_gf_monan
          
          !-get LCL
          if(dzlcl >= 0.) then ! LCL found (if dzlcl<0 => not found)
-               call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),z_cup (kts:kte,i),zlll,k22(i))
+               call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),z_cup (kts:kte,i),zlll,k22(i), &
+      point_source=point_src)
                loop0:  do k=kts,ktf
                          if(z_cup(k,i).gt.zlll+dzlcl)then
                              klcl(i)=max(k,k22(i))
@@ -6913,6 +7253,7 @@ module module_cu_gf_monan
                          endif
                enddo loop0
                klcl(i)=min(klcl(i),ktf-4)
+               if (point_src) klcl(i)=min(ktf,max(klcl(i),k22(i)))
          endif
          
          !write(12,111)'MDlcl',tlcl,plcl,dzlcl,klcl(i),ierr(i)
@@ -6921,8 +7262,10 @@ module module_cu_gf_monan
 
    end subroutine get_lcl
    !---------------------------------------------------------------------------------------------------
-   subroutine get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland,po,array,x_aver,k22,add)
+   subroutine get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland,po,array,x_aver,k22,add, &
+      point_source)
       implicit none
+      logical, optional, intent(in) :: point_source
       character *(*)   ,intent (in) :: cumulus
       integer,intent(in)            :: kts,kte,ktf,k22
       real   ,intent(in)            :: array(:),po(:),xland,ave_layer
@@ -6930,9 +7273,16 @@ module module_cu_gf_monan
       real   ,intent(out)           :: x_aver
       !-- local vars
       integer                       :: i,local_order_aver,order_aver, i_beg,i_end,ic
-      real,    parameter            :: frac_ave_layer_ocean= 0.5
+      real,    parameter            :: frac_ave_layer_ocean= 1.
       real                          :: count,dp,dp_layer,effec_frac,x_ave_layer
 
+      if (present(point_source)) then
+         if (point_source) then
+            x_aver=array(k22)
+            if (present(add)) x_aver=x_aver+add
+            return
+         endif
+      endif
       if(ave_from_surface) then
             x_ave_layer = ave_layer
             i_beg = kts
@@ -7190,7 +7540,6 @@ module module_cu_gf_monan
       enddo
 
    end subroutine set_entr_detr_rates
-   !---------------------------------------------------------------------------------------------------
    !---------------------------------------------------------------------------------------------------
    subroutine set_scale_dep_factor(cumulus,use_scale_dep,downdraft,its,ite,itf,kts,kte,ktf&
                                   ,ierr,sig_factor,stochastic_sig,dx,sig,sigd)
@@ -7567,8 +7916,10 @@ module module_cu_gf_monan
    subroutine get_1st_guess_MSE_profile(cumulus,ave_layer,its,ite,itf,kts,kte,ktf,ierr     &
                                        ,start_level,k22,ktop,hkbo,zqexec,ztexec,x_add_buoy &
                                        ,xland,zu,zuo,po,heo_cup,up_massentro,up_massdetro  &
-                                       ,heso_cup,heo,hco,cnvcf,heso)
+                                       ,heso_cup,heo,hco,cnvcf,heso,elevated_source)
       implicit none
+      logical, optional, intent(in) :: elevated_source(:)
+      logical :: point_src
       character*(*), intent (in)               :: cumulus
       integer  ,intent (in   )                 :: itf,ktf, its,ite, kts,kte
       integer  ,intent (in   ), dimension(:)   :: ierr,start_level,ktop,k22
@@ -7587,11 +7938,13 @@ module module_cu_gf_monan
       !--- 1st guess for moist static energy and dbyo (not including ice phase)
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
+         point_src=.false.
+         if (present(elevated_source)) point_src=elevated_source(i)
          
          !-- update hkb/hkbo in case of k22 is redefined in 'cup_kbon'
          x_add = (c_alvl*zqexec(i)+c_cp*ztexec(i)) +  x_add_buoy(i)
          call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),heo_cup(kts:kte,i)&
-                          ,hkbo(i),k22(i),x_add)
+                          ,hkbo(i),k22(i),x_add,point_source=point_src)
 
          do k=kts,start_level(i)
                hco(k,i) = hkbo(i)
@@ -7622,8 +7975,10 @@ module module_cu_gf_monan
                                  ,ierr,start_level,k22,ktop,hkb,hkbo,zqexec,ztexec,x_add_buoy,xland &
                                  ,pgcon,po,u_cup,v_cup,he,heo,he_cup,heo_cup,heso_cup ,hes_cup      &
                                  ,p_liq_ice,qrco,us,vs,zuo,up_massdetru,up_massentru                &
-                                 ,up_massdetro,up_massentro,hc,uc,vc,hco,cnvcf,hes,heso)
+                                 ,up_massdetro,up_massentro,hc,uc,vc,hco,cnvcf,hes,heso,elevated_source)
       implicit none
+      logical, optional, intent(in) :: elevated_source(:)
+      logical :: point_src
       character*(*), intent (in)             :: cumulus
       integer  ,intent (in )                 :: itf,ktf, its,ite, kts,kte,use_linear_subcl_mf
       integer  ,intent (in ), dimension(:)   :: ierr,start_level,ktop,k22
@@ -7645,15 +8000,23 @@ module module_cu_gf_monan
       !-- updraft moist static energy + momentum budget
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
+         point_src=.false.
+         if (present(elevated_source)) point_src=elevated_source(i)
          x_add = (c_alvl*zqexec(i)+c_cp*ztexec(i)) +  x_add_buoy(i)
-         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),he_cup (kts:kte,i),hkb (i)    ,k22(i),x_add)
-         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),heo_cup(kts:kte,i),hkbo(i)    ,k22(i),x_add)
-         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),u_cup  (kts:kte,i),uc  (kts,i),k22(i))
-         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),v_cup  (kts:kte,i),vc  (kts,i),k22(i))
+         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),he_cup (kts:kte,i),hkb (i)    ,k22(i),0.   , &
+                           point_source=point_src)
+         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),heo_cup(kts:kte,i),hkbo(i)    ,k22(i),x_add, &
+                           point_source=point_src)
+         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),u_cup  (kts:kte,i),uc  (kts,i),k22(i), &
+                           point_source=point_src)
+         call get_cloud_bc(cumulus,ave_layer,kts,kte,ktf,xland(i),po(kts:kte,i),v_cup  (kts:kte,i),vc  (kts,i),k22(i), &
+                           point_source=point_src)
       enddo
 
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
+         point_src=.false.
+         if (present(elevated_source)) point_src=elevated_source(i)
          do k=kts,start_level(i)
             hc (k,i) =hkb (i)
             hco(k,i) =hkbo(i)
@@ -7666,6 +8029,8 @@ module module_cu_gf_monan
       if(cumulus == 'shallow' .and. use_linear_subcl_mf == 1) then
          do vtp_index = get_num_elements(vec_ok),1,-1
             i = get_data_value(vec_ok,vtp_index)
+            point_src=.false.
+            if (present(elevated_source)) point_src=elevated_source(i)
             call get_delmix(cumulus,kts,kte,ktf,xland(i),start_level(i),po(kts:kte,i) &
                            ,he_cup (kts:kte,i), hc (kts:kte,i))
             call get_delmix(cumulus,kts,kte,ktf,xland(i),start_level(i),po(kts:kte,i) &
@@ -7675,6 +8040,8 @@ module module_cu_gf_monan
 
       do vtp_index = get_num_elements(vec_ok),1,-1
          i = get_data_value(vec_ok,vtp_index)
+         point_src=.false.
+         if (present(elevated_source)) point_src=elevated_source(i)
          kii=start_level(i) ; kff=ktop(i)
          if(use_pass_cloudvol == 1) then
             h_env_eff (kii:kff) = (1.-cnvcf(kii:kff,i))*he (kii:kff,i) + cnvcf(kii:kff,i)*hes (kii:kff,i)
@@ -7697,7 +8064,8 @@ module module_cu_gf_monan
             if(k==start_level(i)+1) then
                   x_add = (c_alvl*zqexec(i)+c_cp*ztexec(i)) +  x_add_buoy(i)
                   hco(k,i)= hco(k,i) + x_add*up_massentro(k-1,i)/denom
-                  hc (k,i)= hc (k,i) + x_add*up_massentro(k-1,i)/denom
+                  !-- not perturbing the current MSE
+                  ! hc (k,i)= hc (k,i) + x_add*up_massentro(k-1,i)/denom
             endif
            
             uc(k,i)=(uc(k-1,i)*zuo(k-1,i)-.5*up_massdetru(k-1,i)*uc(k-1,i)+     &
@@ -8642,19 +9010,18 @@ module module_cu_gf_monan
 
       !-- inicializa as variáveis do módulo
       icumulus_gf       = (/1, 1, 0/)
-      closure_choice    = (/10,10, 3/)
+      closure_choice    = (/-999,10, 3/)
       cum_entr_rate     = (/       &
                            -999.0  & !deep
                           ,13.0e-4 & !shallow
                           ,20.0e-4 & !mid
                          /)
-      cum_min_up_cld_frc= (/0.02,  0.07,  0.05/) ! deep, shallow, congestus
+      cum_min_up_cld_frc= (/0.04,  0.10,  0.08/) ! deep, shallow, congestus
       use_lcl_ctrl_entr = 0
       use_pass_cloudvol = 0
       use_rhu_ctrl_entr = 0
       use_shear_ctrl_entr=0
       use_cwv_ctrl_entr = 0
-      use_cold_start    = 1
       adv_trigger       = 0
       dcape_threshold   = 70.
       use_tracer_transp = 0 
@@ -8668,7 +9035,7 @@ module module_cu_gf_monan
 
       convection_tracer = 1 
       use_memory        = 0 
-      add_coldpool_clos = 4
+      add_coldpool_clos = 0
       add_coldpool_trig = 0
       tau_ocea_cp       = 3600. 
       tau_land_cp       = 7200. 
@@ -8681,12 +9048,12 @@ module module_cu_gf_monan
       
       dicycle           = 2 
       cum_t_star        = (/1., -99., -99./)
-      
+      use_elev_conv     = 1
       downdraft         = 1   
       use_rebcb         = 1 
       irainevap         = 0
       cum_fr_min_entr   = (/0.01, 0.1, 0.1/)
-      cum_max_edt_land  = (/0.50, 0.00, 0.30/)
+      cum_max_edt_land  = (/0.30, 0.00, 0.30/)
       cum_max_edt_ocean = (/0.45, 0.00, 0.40/)
       cum_use_excess    = (/1, 1, 1/)
       cum_ave_layer     = (/50., 30., 30./)
@@ -8789,7 +9156,7 @@ module module_cu_gf_monan
                              , qeso_cup, qo_cup, qo , qrco, qrr, sc_dn_chem, sc_up_chem, se_chem, se_cup_chem, subten_h, subten_q &
                              , subten_t , t_cup, t_in, tn, tot_pw_dn_chem, tot_pw_up_chem, up_massentro, up_massdetro, us, vvel1d &
                              , vvel2d, xmb, z_cup, zdo, zenv, zo, zqexec, zuo, zws, heso_cup, heo_cup, cumulus,ntimes,LIQ_ICE_NUMBER_CONC&
-                             , wrtgrads)
+                             , wrtgrads,hcot)
          implicit none
          ! Parameters:
          character(len=*), parameter :: p_procedure_name = 'gateSoundings'
@@ -8883,6 +9250,7 @@ module module_cu_gf_monan
          real, intent(in) :: zqexec(:)
          real, intent(in) :: zuo(:,:)
          real, intent(in) :: zws(:)
+         real, intent(in) :: hcot(:,:)
 
          character(len=*), intent(in) :: cumulus
 
@@ -9016,7 +9384,8 @@ module module_cu_gf_monan
                !call set_grads_var(jl,k,nvar,QCUP(k,i),"qcup"//cty ,'C_UP','3d')
                call setGradsVar(jl, k, nvar, t_cup(k,i) - 273.15, "te"//cty, ' K', '3d')
                call setGradsVar(jl, k, nvar, 1000.*q_cup(k,i), "qe"//cty, ' kg kg-1', '3d')
-               call setGradsVar(jl, k, nvar, he_cup(k,i), "he"//cty, ' he', '3d')
+               call setGradsVar(jl, k, nvar, he_cup(k,i)/c_cp, "he"//cty, ' he', '3d')
+               call setGradsVar(jl, k, nvar, hcot  (k,i)/c_cp, "hcot"//cty, ' hcot', '3d')
                call setGradsVar(jl, k, nvar, HKB(i), "hkb"//cty, ' H', '2d')
                call setGradsVar(jl, k, nvar, HKB(i), "hkb"//cty, ' H', '2d')
                call setGradsVar(jl, k, nvar, 1000.*zqexec(i), "qex"//cty, ' qex', '2d')
@@ -11088,8 +11457,10 @@ module module_cu_gf_monan
 !---------------------------------------------------------------------------------------------!
      subroutine adv_trigger_check(cumulus,ave_layer,ierr,ierrc,itf,ktf,its,ite,kts,kte,dtime,us,vs & 
                                  ,start_level,k22,klcl,kbcon,ktop,xland,up_massentro,up_massdetro  &
-                                 ,zuo,z,zo,t,q,tn_adv,qo_adv,po,z1, psur,tsur,cnvcf,daa_adv_dt, ierr_31)
+                                 ,zuo,z,zo,t,q,tn_adv,qo_adv,po,z1, psur,tsur,cnvcf,daa_adv_dt, ierr_31, &
+      elevated_source)
       implicit none
+      logical, optional, intent(in) :: elevated_source(:)
       character*(*)   ,intent (in)                 :: cumulus
       character(len=*),intent(inout), dimension(:) :: ierrc
       integer, intent(in ) :: itf,ktf,its,ite,kts,kte
@@ -11126,7 +11497,8 @@ module module_cu_gf_monan
    
             call get_1st_guess_MSE_profile(cumulus,ave_layer,its,ite,itf,kts,kte,ktf,ierr,start_level,k22      &
                                          ,ktop,hkbo_adv,zqexec,ztexec,x_add_buoy,xland,zuo,zuo,po,heo_cup_adv  &
-                                         ,up_massentro,up_massdetro,heso_cup_adv,heo_adv,hco_adv,cnvcf,heo_adv) 
+                                         ,up_massentro,up_massdetro,heso_cup_adv,heo_adv,hco_adv,cnvcf,heo_adv, &
+      elevated_source=elevated_source) 
 
             call get_buoyancy(itf,ktf, its,ite, kts,kte,ierr,klcl,kbcon,ktop,hco_adv,heo_cup_adv,heso_cup_adv  &
                              ,dbyo_adv,zo_cup_adv)
@@ -11203,8 +11575,6 @@ module module_cu_gf_monan
                     tau_ecmwf(i)= min(10800., max(1200.,tau_ecmwf(i)))
                  enddo
               endif
-              if(use_cold_start==1 .and. fac_cold_start<0.99) tau_ecmwf(:) = tau_ecmwf(:)*fac_cold_start
-
       end subroutine get_timescales
 !---------------------------------------------------------------------------------------------!
       subroutine dicycle_closure_trigger(aa1_bl,aa1,t,tn,q,qo,dtime,po_cup,zo_cup,us,vs          &
@@ -11242,8 +11612,7 @@ module module_cu_gf_monan
           !
           do vtp_index = get_num_elements(vec_ok),1,-1
              i = get_data_value(vec_ok,vtp_index)
-             !***       do k=kts,kbcon(i)
-             do k=kts,kpbl(i)
+             do k=kts,max(kbcon(i),kpbl(i))  !orig: do k=kts,kpbl(i)
                  dz = c_grav * (zo_cup (k+1,i)-zo_cup (k,i))
                  da = dz*(tn(k,i)*(1.+0.608*qo(k,i))-t(k,i)*(1.+0.608*q(k,i)))/dtime
                  aa1_bl(i) = aa1_bl(i)+da ! Units : J K / (kg seg)
@@ -11271,22 +11640,7 @@ module module_cu_gf_monan
 
 
       end subroutine dicycle_closure_trigger 
-!---------------------------------------------------------------------------------------------!
-      real function allev_initial(itimestep,dt)
-        implicit none
-        real,    parameter  :: sharpness = 1
-        real    ,parameter  :: maxseconds=86400.
-        integer ,intent(in) :: itimestep
-        real    ,intent(in) :: dt
-        integer :: max_timesteps
-        real    :: width2 
-        max_timesteps = nint(maxseconds/dt)
-        width2        = real(max_timesteps/6)
-        allev_initial = 0.5 * (1.0 + tanh(sharpness * (itimestep - (2*max_timesteps/3) ) / width2))
-        allev_initial = min(max(allev_initial,0.7),1.0)
 
-        !print*,"alle", itimestep,max_timesteps,width2,allev_initial,dt
-      end function
 !---------------------------------------------------------------------------------------------!
       subroutine compute_VSR(itf,ktf,its,ite,kts,kte,ierr,u0,v0,z0,zlcl_sfc,V_SR)
           implicit none
@@ -11720,7 +12074,8 @@ module module_cu_gf_monan
           real   ,parameter :: center1 = 5.0   , width1 = 2.0  , sharpness1 = 5.0
           real   ,parameter :: center2 = 2400.0, width2 = 800.0, sharpness2 = 5.0
           real   ,parameter :: center3 = 0.5   , width3 = 0.1  , sharpness3 = 2.0
-          real   ,parameter :: center4 = 5.0   , width4 = 4.0  , sharpness4 = 2.0 , increase_entr_factor = 0.5
+          real   ,parameter :: center4 = 5.0   , width4 = 4.0  , sharpness4 = 2.0  , increase_entr_factor = 0.5
+         !real   ,parameter :: center4 = 5.0   , width4 = 8.   , sharpness4 = 2.0  , increase_entr_factor = 0.5
 
           integer :: i,vtp_index,k1,k2
           real :: scale_factor1, scale_factor2,mask,scale_factor3,scale_factor4
@@ -11763,12 +12118,14 @@ module module_cu_gf_monan
                            vshear = sqrt( (u2-u1)**2 + (v2-v1)**2 )
                            scale_factor4 = 1.0 - increase_entr_factor*tanh(sharpness4 * (vshear - center4) / width4)
                            scale_factor4 = max(0., max(scale_factor4,1.)) ! = 1 for vshear > 5, [1.5, 1] for vshear [0, 5]
+                          !scale_factor4 = max(0., max(scale_factor4,0.5))! = 1 for vshear > 10, [1.5, 1] for vshear [0, 5]
                            bulk_wshear_factor(i) = scale_factor4 - 1.0    ! = 0 for vshear > 5, [0, 0.5] for vshear [5, 0]
                      enddo
                   endif 
                endif
           endif
           !---- modify the entrainment based on LCL and wind-shear
+          !print*,"maxmin",maxval(bulk_wshear_factor),minval(bulk_wshear_factor)
           do vtp_index = get_num_elements(vec_ok),1,-1; i = get_data_value(vec_ok,vtp_index)
             !                     source of organization                    sink of organization
             !                      decrease entr rate                        increase entr rate
@@ -11949,10 +12306,268 @@ module module_cu_gf_monan
          end do
    
          e_value = min(1.25, max(0.0, real(raw_e,4)))
-    end function e_from_lcl_vsr_chebyshev      
+      end function e_from_lcl_vsr_chebyshev
+!----------------------------------------------------------------------------------------------------------         
+  subroutine compute_E_tilde2(itf,ktf,its,ite,kts,kte,ierr,u_cup,v_cup,zo_cup,t_cup,p_cup &
+                             ,q_cup,qes_cup,zlcl,vshear2,E_tilde,i_step_ent,entr_rate     &
+                             ,bulk_wshear_factor,min_entr_rate, xland, var2d1, var2d2)  
+         implicit none
+         integer,                intent(in) :: itf,ktf,its,ite,kts,kte,i_step_ent
+         real,                   intent(in) :: min_entr_rate
+         integer,dimension(:),   intent(in) :: ierr
+         real   ,dimension(:),   intent(in) :: xland
+         real   ,dimension(:),   intent(inout) :: zlcl,vshear2,E_tilde,entr_rate,var2d1,var2d2 &
+                                                 ,bulk_wshear_factor
+         real   ,dimension(:,:), intent(in) :: u_cup,v_cup,zo_cup,p_cup,q_cup,t_cup,qes_cup
+ 
+         !local
+         integer :: i,vtp_index,k1,k2,status,k600
+         real, parameter :: p600 = 600.0 , rh_crit = 0.7
+         real :: rh600, f_dillution
+
+         if(i_step_ent == 1) then
+            call compute_LCL(itf,its,ite,ierr,t_cup(kts,:),p_cup(kts,:),q_cup(kts,:),zlcl)
+            
+            do vtp_index = get_num_elements(vec_ok),1,-1; i = get_data_value(vec_ok,vtp_index)
+            !do i=its,itf
+              call calculate_vsr(real(zo_cup(:,i),8),real(u_cup(:,i),8),real(v_cup(:,i),8) &
+                                ,real(max(1000., zlcl(i)),8),vshear2(i),status)               
+              E_tilde(i) = real(epsilon_rate(vshear2(i),zlcl(i)),4)
+
+              !-- dillution 
+              k600  = minloc( abs(p_cup(kts:ktf,i)-p600),1 )
+              rh600 = min(q_cup(k600,i)/qes_cup(k600,i),1.)
+              f_dillution =  (1.0 - rh600) / (1.0 - rh_crit)
+              !E_tilde(i) = E_tilde(i) * f_dillution
+
+              !print*,'etilde2=',vshear2(i),zlcl(i),E_tilde(i),status
+              !E_tilde(i) = max(0.01, min(E_tilde(i),1.3))
+
+              var2d1(i) =  E_tilde(i) 
+              var2d2(i) =  vshear2(i)
+
+            enddo
+         endif 
+         !---- modify the entrainment based on LCL and wind-shear
+         do vtp_index = get_num_elements(vec_ok),1,-1; i = get_data_value(vec_ok,vtp_index)
+             entr_rate(i) =  E_tilde(i) *  entr_rate(i) 
+             entr_rate(i) = max(entr_rate(i), min_entr_rate)
+         enddo
+
+   end subroutine compute_E_tilde2
+!----------------------------------------------------------------------------------------------------------
+  pure function epsilon_rate(vsr_,lcl_) result(epsilon)
+  implicit none
+
+  real(8), parameter :: mixing_length=200.0_8
+  real(8), parameter :: k_squared=0.18_8, prandtl=1.0_8/3.0_8
+  real(8), parameter :: r0=407.6197322920545_8
+
+  real(8), parameter :: wb = 1.0_8
+  real(8), parameter :: a  = 0.31574088695053054_8
+  real(8), parameter :: b  = 0.063148177390106108_8
+  real(8) :: vsr,lcl,hc,vc,epsilon0,epsilon
+  real(4), intent(in) :: vsr_,lcl_
+
+  ! character(len=128) :: arg
+  ! integer :: ios
+
+  ! ! Default example; optionally provide VSR and LCL on the command line.
+  ! vsr=5.0_8
+  ! lcl=500.0_8
+  ! call getarg(1,arg)
+  ! if (len_trim(arg)>0) then
+  !   read(arg,*,iostat=ios) vsr
+  !   if (ios/=0) stop 'Invalid VSR argument'
+  !   call getarg(2,arg)
+  !   if (len_trim(arg)==0) stop 'Usage: ./entrainment VSR_m_s LCL_m'
+  !   read(arg,*,iostat=ios) lcl
+  !   if (ios/=0) stop 'Invalid LCL argument'
+  ! end if
+  ! if (.not.(vsr>=0.0_8.and.vsr<=huge(vsr))) stop 'Invalid VSR'
+  ! if (.not.(lcl>=0.0_8.and.lcl<=huge(lcl))) stop 'Invalid LCL'
+  vsr=real(vsr_,kind=8)
+  lcl=real(lcl_,kind=8)
+  hc=r0/a
+  vc=a*wb/b
+  epsilon0=2.0_8*k_squared*mixing_length/(prandtl*r0**2)
+  epsilon=epsilon0 / (1.0_8+(lcl/hc)**2*(1.0_8+(vsr/vc)**2))*1000._8
+  end function epsilon_rate
+!----------------------------------------------------------------------------------------------------------         
+  subroutine calculate_vsr(z, u, v, zlcl, vsr_out, status)
+        use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
+
+        implicit none
+              ! Heights: metres AGL; winds: m/s; zlcl: metres AGL.
+              ! z must increase strictly and cover [0, max(6000,zlcl)].
+              ! Supply a surface wind at z=0 (e.g. use the 10-m wind there).
+              ! Wind components are interpolated linearly in height.
+              ! Storm motion = height-weighted 0--6000 m mean wind.
+              ! VSR = height-weighted mean of |wind - storm_motion| below LCL.
+        ! Inputs: heights in metres AGL; winds in m/s.
+        ! z must increase strictly and cover [0, max(6000,zlcl)].
+        ! Output: mean storm-relative speed between surface and LCL.
+        !
+        ! Optional status:
+        !   0 = success
+        !   1 = invalid array sizes or nonfinite inputs
+        !   2 = heights are not strictly increasing
+        !   3 = nonpositive LCL
+        !   4 = insufficient vertical coverage
+
+        real(8), intent(in) :: z(:), u(:), v(:), zlcl
+        real(4), intent(out) :: vsr_out
+        integer, intent(out), optional :: status
+
+        real(8), parameter :: R0 = 0.0_8, R6000 = 6000.0_8
+        integer, parameter :: nsub = 4
+
+        real(8), parameter :: nodes(8) = [ &
+          -0.9602898564975363_8, -0.7966664774136267_8, &
+          -0.5255324099163290_8, -0.1834346424956498_8, &
+           0.1834346424956498_8,  0.5255324099163290_8, &
+           0.7966664774136267_8,  0.9602898564975363_8 ]
+
+        real(8), parameter :: weights(8) = [ &
+           0.1012285362903763_8, 0.2223810344533745_8, &
+           0.3137066458778873_8, 0.3626837833783620_8, &
+           0.3626837833783620_8, 0.3137066458778873_8, &
+           0.2223810344533745_8, 0.1012285362903763_8 ]
+
+        real(8) :: a, b, ua, ub, va, vb, f, depth
+        real(8) :: c_u, c_v, integral
+        real(8) :: mid, half, zz, uu, vv
+        real(8) :: left, right, t, dz, ru, rv, du, dv
+        integer :: n, k, j, q, subdivision
+
+        vsr_out = 0.0_4
+        if (zlcl <= R0) return
+        if (present(status)) status = 0
+
+        n = size(z)-1
+
+        ! Storm motion: height-weighted 0--6000 m mean wind.
+        ! Trapezoidal integration is exact for linearly interpolated
+        ! wind components.
+        c_u = R0
+        c_v = R0
+
+        do k = 1, n-1
+          a = max(R0, z(k))
+          b = min(R6000, z(k+1))
+          if (b <= a) cycle
+
+          depth = z(k+1) - z(k)
+
+          f = (a-z(k))/depth
+          ua = u(k) + f*(u(k+1)-u(k))
+          va = v(k) + f*(v(k+1)-v(k))
+
+          f = (b-z(k))/depth
+          ub = u(k) + f*(u(k+1)-u(k))
+          vb = v(k) + f*(v(k+1)-v(k))
+
+          c_u = c_u + 0.5_8*(ua+ub)*(b-a)
+          c_v = c_v + 0.5_8*(va+vb)*(b-a)
+        end do
+
+        c_u = c_u/R6000
+        c_v = c_v/R6000
+
+        ! Integrate storm-relative wind magnitude below the LCL.
+        integral = R0
+
+        do k = 1, n-1
+          a = max(R0, z(k))
+          b = min(zlcl, z(k+1))
+          if (b <= a) cycle
+
+          depth = z(k+1) - z(k)
+          du = u(k+1) - u(k)
+          dv = v(k+1) - v(k)
+          ru = u(k) - c_u
+          rv = v(k) - c_v
+          dz = du*du + dv*dv
+
+          ! Split at the minimum storm-relative speed within the segment.
+          t = a
+          if (dz > R0) then
+            t = z(k) - depth*(ru*du+rv*dv)/dz
+            t = max(a, min(b, t))
+          end if
+
+          do j = 1, 2
+            if (j == 1) then
+              left = a
+              right = t
+            else
+              left = t
+              right = b
+            end if
+            if (right <= left) cycle
+
+            half = (right-left)/(2.0_8*nsub)
+
+            do subdivision = 1, nsub
+              mid = left + (2.0_8*subdivision-1.0_8)*half
+
+              do q = 1, 8
+                zz = mid + half*nodes(q)
+                f = (zz-z(k))/depth
+                uu = u(k) + f*du - c_u
+                vv = v(k) + f*dv - c_v
+
+                integral = integral + &
+                           half*weights(q)*sqrt(uu*uu+vv*vv)
+              end do
+            end do
+          end do
+        end do
+        !--- shear 
+        vsr_out = real(integral/zlcl, kind=4)
+
+        if (ieee_is_nan(vsr_out)) then
+                   print *, 'NaN detected in vsr_out'
+                   vsr_out = 0.0
+                   print *, 'fixed NaN detected in vsr_out', vsr_out
+                   stop 22
+        end if
+        if (present(status)) status = 0
+              
+   end subroutine calculate_vsr
+!----------------------------------------------------------------------------------------------------------
+   subroutine local_max(n,array,loc_max)
+         implicit none
+         integer, intent(in)  :: n
+         integer, intent(out) :: loc_max
+         real, dimension(n), intent(in) :: array
+         !local var
+         integer,dimension(1) :: loc1
+         ! Logical masks
+         logical :: is_local_max(n)
+         logical :: search_mask(n) 
+         integer :: i
+
+         ! Step 1: Identify all local maxima
+         is_local_max = .false.
+         ! Check internal elements (2 neighbors)
+         do i = 2, N - 1
+             if (array(i) > array(i-1) .and. array(i) > array(i+1)) then
+                 is_local_max(i) = .true.
+             end if
+         end do
+         ! Step 2: Find the absolute highest local maximum
+         search_mask = is_local_max
+         if (.not. any(search_mask)) then
+             loc_max = -999
+             !print *, "No local maxima found."
+         else 
+             loc1 = maxloc(array, mask=search_mask)
+             loc_max = loc1(1)
+             !print*,"1st Highest Local Max at index: ", loc1(1), " with value: ", array(loc1(1))           
+         end if
+   end subroutine local_max
 !---------------------------------------------------------------------------------------------!
-
-
 !- list of ierr reasons:
 ! ierr(i)=21   ==>  ierrc(i)='for shallow convection:  LCL height < PBL height'
 ! ierr(i)=22   ==>  ierrc(i)="ke_gustfront less than -cin1"
@@ -11980,6 +12595,94 @@ module module_cu_gf_monan
 ! ierr(i)=35   ==>  k_inv_layers(:,i)=1 for MID
 ! ierr(i)=7    ==>  ierrc(i)='downdraft is not negatively buoyant ' (bud(i) > 0.)
 ! ierr(i)=18   ==>  ierrc(i)="total normalized condensate too small"
+!---------------------------------------------------------------------------------------------!
+! Insert inside module_cu_gf_monan, after CONTAINS.
+! This helper is independent of module globals and uses the caller's real kind.
+subroutine retry_elevated_after_code33(kts,kte,ktf,kpbl,kbmax,z,p,h_env,h_sat, &
+    h_source,entr,adv_mse,base_excess,dx,dtime,p_top_limit,depth_limit, &
+    accepted,reason,source_out,kbcon_out,ktop_out,h_probe_out)
+  implicit none
+  integer,intent(in) :: kts,kte,ktf,kpbl,kbmax
+  real,intent(in) :: z(kts:kte),p(kts:kte),h_env(kts:kte),h_sat(kts:kte)
+  real,intent(in) :: h_source(kts:kte),entr(kts:kte),adv_mse(kts:kte)
+  real,intent(in) :: base_excess,dx,dtime,p_top_limit,depth_limit
+  logical,intent(out) :: accepted
+  integer,intent(out) :: reason,source_out,kbcon_out,ktop_out
+  real,intent(out) :: h_probe_out(kts:kte)
+  integer :: k,ks,base,top,first,last
+  real :: best,excess,dz,denom,grid_factor
+  real,parameter :: tau=200.,g0=5000.*5000.
+
+  accepted=.false.;reason=33
+  source_out=kts;kbcon_out=kts;ktop_out=kts;h_probe_out=0.
+  if (dtime<=0. .or. ktf>kte .or. ktf<=kts+1) return
+  if (kbmax<=kpbl) then
+     reason=333;return
+  endif
+  ! Same search interval and strict interior-maximum rule as local_max.
+  first=max(kts,kpbl+1);last=min(kte,kbmax+1)
+  ks=0;best=-huge(1.)
+  do k=first+1,last-1
+     if (h_source(k)>h_source(k-1) .and. h_source(k)>h_source(k+1)) then
+        if (h_source(k)>best) then
+           ks=k;best=h_source(k)
+        endif
+     endif
+  enddo
+  if (ks==0) then
+     reason=334;return
+  endif
+  grid_factor=max(dx*dx,g0)/g0-1.
+  excess=base_excess+adv_mse(ks)*grid_factor*tau/dtime
+  h_probe_out(kts:ks)=h_source(ks)+excess
+  do k=ks+1,ktf
+     dz=z(k)-z(k-1);denom=1.+0.5*entr(k-1)*dz
+     if (denom<=0.) return
+     h_probe_out(k)=((1.-0.5*entr(k-1)*dz)*h_probe_out(k-1) &
+                    +entr(k-1)*dz*h_env(k-1))/denom
+     ! Retain the original elevated-probe excess treatment.
+     if (k==ks+1) h_probe_out(k)=h_probe_out(k)+excess*entr(k-1)*dz/denom
+  enddo
+  base=ks
+  do while (base<=min(kbmax,ktf))
+     if (h_probe_out(base)>=h_sat(base)) exit
+     base=base+1
+  enddo
+  if (base>min(kbmax,ktf)) then
+     reason=336;return
+  endif
+  ! Preserve the current routine's first-negative-buoyancy cloud-top rule.
+  top=kts
+  do k=base+1,ktf-1
+     if (h_probe_out(k)<h_sat(k)) then
+        top=k;exit
+     endif
+  enddo
+  ! A missing neutral level remains a rejection, matching existing behavior.
+  if (top<=base) return
+  if (p(top)>p_top_limit .or. p(base)-p(top)<depth_limit) return
+  accepted=.true.;reason=0
+  source_out=ks;kbcon_out=base;ktop_out=top
+end subroutine retry_elevated_after_code33
+!---------------------------------------------------------------------------------------------!
+pure elemental function entr_dx(dx) result(e)
+  implicit none
+  real, intent(in)  :: dx  ! local grid spacing in km; must be > 0
+  real :: e                ! entrainment rate in m^-1
+  real :: t, w
+
+  if (dx >= 12.0) then
+    e = 0.80e-3 ; return
+  end if
+
+  e = 0.90e-3 * (10.0 / dx)**0.20
+
+  if (dx > 8.0) then
+    t = (dx - 8.0) * 0.25
+    w = (t*t*t) * (10.0 + t*(-15.0 + 6.0*t))
+    e = e + w*(0.80e-3 - e)
+  end if
+end function entr_dx
 !---------------------------------------------------------------------------------------------!
 end  module module_cu_gf_monan
 

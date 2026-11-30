@@ -1,36 +1,37 @@
 &GF_NML
 
-  icumulus_gf   = 1,1,0,                != trimodal plume (deep ,shallow ,congestus)
+  icumulus_gf   = 1,1,0,                   != trimodal plume (deep ,shallow ,congestus)
   
-  closure_choice    = 10,10,3,              != closure for the mass flux at the cloud base
+  closure_choice = -999,10,3,              != closure for the mass flux at the cloud base
   
   cum_entr_rate   = -999., 13.e-4, 20.e-4, != initial gross entrainment rate for 
-                                            != deep, shallow, congestus
+                                           != deep, shallow, congestus
 
-  cum_fr_min_entr = 0.01,0.1,0.1,            != fraction of the mininum entraiment rate in terms
-                                            != of the cum_entr_rate
+  cum_fr_min_entr = 0.01,0.1,0.1,          != fraction of the mininum entraiment rate in terms
+                                           != of the cum_entr_rate
 
-  cum_min_cloud_depth = 200.,70.,150.,      != minimum cloud depth (mbar)
+  cum_min_cloud_depth = 200.,70.,150.,     != minimum cloud depth (mbar)
   
-  cum_min_up_cld_frc = 0.02,0.07,0.05,  != minimum updraft cloud fraction for radiation coupling
-                                        != zero turn off the coupling for a given plume
+  cum_min_up_cld_frc = 0.04,0.10,0.08,  != minimum updraft cloud fraction for radiation coupling
+                                           != zero turn off the coupling for a given plume
   
   dicycle           = 2,                    != 0/1/2:  diurnal cycle closure, default = 1
                                             != 2 adds Qadv closure (Becker et al 2021) 
-  cum_t_star = 1., -99., -99.,       != scale temperature for diurnal cycle closure, 
+  cum_t_star = 1., -99., -99.,              != scale temperature for diurnal cycle closure, 
  
+  use_elev_conv     = 1,                    !- flag for nocturnal convection
+
   use_sub3d         = 0,
-  use_scale_dep     = 1,            != 0/1: turn ON/OFF the scale dependence approach
+  use_scale_dep     = 1,           != 0/1: turn ON/OFF the scale dependence approach
   sig_factor        = 0.3,         != exponential factor for the sigma determination (orig = 0.1)
   
-  use_cold_start    = 0,
   use_pass_cloudvol = 0,
   use_lcl_ctrl_entr = 0,
   use_rhu_ctrl_entr = 0,
   use_shear_ctrl_entr=0,
   use_cwv_ctrl_entr = 0,
   convection_tracer = 1,           != 0/1:  turn on/off the "convection" tracer
-  add_coldpool_clos = 4,           ! add the the mass flux associated to the W @ leading of the gust front
+  add_coldpool_clos = 0,           ! add the the mass flux associated to the W @ leading of the gust front
   add_coldpool_trig = 0,           ! add triggering criteria based on cold pool presence
   use_memory        = 0,
 
@@ -51,7 +52,7 @@
 !---
 !--- controls rainfall evaporation
   use_rebcb         = 1,               != 0/1: turn ON/OFF rainfall evap below cloud base
-  cum_MAX_EDT_LAND  = 0.50, 0.0, 0.3,   !-(deep ,shallow ,congestus)
+  cum_MAX_EDT_LAND  = 0.30, 0.0, 0.3,   !-(deep ,shallow ,congestus)
   cum_MAX_EDT_OCEAN = 0.45, 0.0, 0.4,
 !----
 

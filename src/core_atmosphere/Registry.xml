@@ -1085,12 +1085,12 @@
 			<var name="refl10cm_1km"/>
 			<var name="refl10cm_1km_max"/>
 			<var name="precipw"/>
-			<var name="precipc"/>
-			<var name="precipr"/>
-			<var name="precipi"/>
-			<var name="precipg"/>
-			<var name="precips"/>
-			<var name="ctt"/>
+                        <var name="precipc"/>
+                        <var name="precipr"/>
+                        <var name="precipi"/>
+                        <var name="precipg"/>
+                        <var name="precips"/>
+                        <var name="ctt"/>
 			<var name="u10"/>
 			<var name="v10"/>
 			<var name="q2"/>
@@ -1275,11 +1275,12 @@
 			<var name="q2"/>
 			<var name="t2m"/>
 			<var name="precipw"/>
-			<var name="precipc"/>
-			<var name="precipr"/>
-			<var name="precipi"/>
-			<var name="precipg"/>
-			<var name="precips"/>
+                        <var name="precipc"/>
+                        <var name="precipr"/>
+                        <var name="precipi"/>
+                        <var name="precipg"/>
+                        <var name="precips"/>
+			<var name="dzs"/>
 			<var name="zs"/>
 			<var name="ter"/>
 			<var name="sh2o"/>
@@ -2671,7 +2672,7 @@
                <var name="precips" type="real" dimensions="nCells Time" units="kg m^{-2}"
                      description="vertically-integrated snow content"/>
 
-                <var name="ctt" type="real" dimensions="nCells Time" units="K"
+                <var name="ctt" type="real" dimensions="nCells Time" units="C"
                      description="cloud top temperature"/>
 			
                 <!-- ================================================================================================== -->
