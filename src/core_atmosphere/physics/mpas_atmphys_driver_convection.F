@@ -1826,7 +1826,7 @@
              enddo
           enddo
 
-      endif 
+      endif
       
       if(config_gf_cporg == 1) then
           call mpas_pool_get_dimension(state,'index_buoyx',index_buoyx)

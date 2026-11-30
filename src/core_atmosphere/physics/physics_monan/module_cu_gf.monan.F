@@ -562,7 +562,7 @@ module module_cu_gf_monan
       character(len=6)  :: c_itimestep
       character(len=128) :: outname
       logical :: debug_mpas
-      real :: adp,amd,ash
+      real :: adp,amd,ash,landfactor
       !print*,'================================================================'
       !print*,'itimestep',itimestep
       !print*,'mpas qv', maxval(abs(rqvcuten(its:ite,kts:kte,jts:jte))),mynum
@@ -1233,9 +1233,10 @@ module module_cu_gf_monan
             do i = its,itf
                if(do_this_column(i,j) == 0) cycle
                do k = kts,kte
-                  adp = clwup5d(k,i,j,deep)*conv_cld_fr5d(k,i,j,deep)
-                  amd = clwup5d(k,i,j,mid )*conv_cld_fr5d(k,i,j,mid )
-                  ash = clwup5d(k,i,j,shal)*conv_cld_fr5d(k,i,j,shal)
+                  landfactor = (1.-xlandi(i)) + 0.5*xlandi(i) ! = 1, land ; = 0.5, ocean
+                  adp = clwup5d(k,i,j,deep)*conv_cld_fr5d(k,i,j,deep)*landfactor
+                  amd = clwup5d(k,i,j,mid )*conv_cld_fr5d(k,i,j,mid )*landfactor
+                  ash = clwup5d(k,i,j,shal)*conv_cld_fr5d(k,i,j,shal)*landfactor
                   !-- in updraft liq water content
                   qc_cu (i,k,j) = (adp + amd + ash) * fixout_qv(i) * FractLiqF(temp_old(k,i))               
                   !-- in updraft ice water content
@@ -9015,7 +9016,7 @@ module module_cu_gf_monan
                           ,13.0e-4 & !shallow
                           ,20.0e-4 & !mid
                          /)
-      cum_min_up_cld_frc= (/0.02,  0.07,  0.05/) ! deep, shallow, congestus
+      cum_min_up_cld_frc= (/0.04,  0.10,  0.08/) ! deep, shallow, congestus
       use_lcl_ctrl_entr = 0
       use_pass_cloudvol = 0
       use_rhu_ctrl_entr = 0

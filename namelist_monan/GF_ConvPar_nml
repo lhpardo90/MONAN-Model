@@ -12,7 +12,7 @@
 
   cum_min_cloud_depth = 200.,70.,150.,     != minimum cloud depth (mbar)
   
-  cum_min_up_cld_frc = 0.02,0.07,0.05,     != minimum updraft cloud fraction for radiation coupling
+  cum_min_up_cld_frc = 0.04,0.10,0.08,  != minimum updraft cloud fraction for radiation coupling
                                            != zero turn off the coupling for a given plume
   
   dicycle           = 2,                    != 0/1/2:  diurnal cycle closure, default = 1
@@ -25,7 +25,6 @@
   use_scale_dep     = 1,           != 0/1: turn ON/OFF the scale dependence approach
   sig_factor        = 0.3,         != exponential factor for the sigma determination (orig = 0.1)
   
-  use_cold_start    = 0,
   use_pass_cloudvol = 0,
   use_lcl_ctrl_entr = 0,
   use_rhu_ctrl_entr = 0,
@@ -53,7 +52,7 @@
 !---
 !--- controls rainfall evaporation
   use_rebcb         = 1,               != 0/1: turn ON/OFF rainfall evap below cloud base
-  cum_MAX_EDT_LAND  = 0.30, 0.0, 0.9,   !-(deep ,shallow ,congestus)
+  cum_MAX_EDT_LAND  = 0.30, 0.0, 0.3,   !-(deep ,shallow ,congestus)
   cum_MAX_EDT_OCEAN = 0.45, 0.0, 0.4,
 !----
 

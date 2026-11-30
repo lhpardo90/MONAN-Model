@@ -59,6 +59,9 @@
 !
 ! * coupling with boundary layer (MYNN) and convective (Grell-Freitas) clouds.
 !   Saulo Freitas / 23-Jul-2026
+! * retain MYNN cloud fraction within the PBL for cld_fraction_monan.
+!   Use grid-mean MYNN condensate with WRF resolved-condensate thresholds.
+!   Saulo Freitas / 29-Nov-2026
 
  contains
 
@@ -126,7 +129,7 @@
  character(len=StrKIND),pointer:: config_convection_scheme
  character(len=StrKIND),pointer:: pbl_scheme
  real(kind=RKIND),dimension(:,:),pointer:: cldfrac_bl,qc_bl,qi_bl
-
+ real(kind=RKIND) :: landfactor
 !-----------------------------------------------------------------------------------------------------------------
 
  call mpas_pool_get_config(configs,'config_len_disp',len_disp)
@@ -166,9 +169,23 @@
      do j = jts,jte
      do k = kts,kte
      do i = its,ite
-       qcrad_p(i,k,j) = qcrad_p(i,k,j) +             qc_bl(k,i) * cldfrac_bl(k,i)
-       qirad_p(i,k,j) = qirad_p(i,k,j) + 0.5_RKIND * qi_bl(k,i) * cldfrac_bl(k,i)
-       qsrad_p(i,k,j) = qsrad_p(i,k,j) + 0.5_RKIND * qi_bl(k,i) * cldfrac_bl(k,i)
+       !-srf: MYNN qc_bl/qi_bl are grid means: do not multiply by cloud fraction.
+       !-srf: Apply WRF's thresholds to resolved condensate, before adding GF clouds.       
+       !qcrad_p(i,k,j) = qcrad_p(i,k,j) +             qc_bl(k,i) * cldfrac_bl(k,i)
+       !qirad_p(i,k,j) = qirad_p(i,k,j) + 0.5_RKIND * qi_bl(k,i) * cldfrac_bl(k,i)
+       !qsrad_p(i,k,j) = qsrad_p(i,k,j) + 0.5_RKIND * qi_bl(k,i) * cldfrac_bl(k,i)
+       landfactor = 1.0_RKIND
+       !if(xland_p(i,j) <= 1.0_RKIND) landfactor = 1.5_RKIND ! increase bl cloud condensate over land, as a tuning factor
+       if(cldfrac_bl(k,i) > 0.001_RKIND) then
+          if(qc_p(i,k,j) < 1.e-6_RKIND) then
+             qcrad_p(i,k,j) = qcrad_p(i,k,j) + qc_bl(k,i) * landfactor
+          endif
+          if(qi_p(i,k,j) < 1.e-8_RKIND) then
+             !-srf: Retain MONAN's equal partition of MYNN ice into ice and snow.
+             qirad_p(i,k,j) = qirad_p(i,k,j) + 0.5_RKIND * qi_bl(k,i) * landfactor
+             qsrad_p(i,k,j) = qsrad_p(i,k,j) + 0.5_RKIND * qi_bl(k,i) * landfactor
+          endif
+       endif
      enddo
      enddo
      enddo
@@ -183,11 +200,11 @@
 
        do j = jts,jte
           do i = its,ite
-             kpbl_p(i,j)  = kpbl(i)
+             kpbl_p(i,j) = kpbl(i)
           enddo
           do k = kts,kte
           do i = its,ite
-             zgrid_p(i,k,j)     = zgrid(k,i)
+             zgrid_p(i,k,j) = zgrid(k,i)
           enddo
           enddo
        enddo
@@ -266,6 +283,8 @@
 
 !local variables and pointers:
  character(len=StrKIND),pointer:: radt_cld_scheme
+ character(len=StrKIND),pointer:: pbl_scheme
+ real(kind=RKIND),dimension(:,:),pointer:: cldfrac_bl
 
  integer:: i,j,k
 
@@ -315,6 +334,24 @@
            its = its , ite = ite , jts = jts , jte = jte , kts = kts , kte = kte     &
                       )
       call mpas_timer_stop('cal_cldfra_monan')
+
+      ! srf- The MONAN diagnostic skips k <= kpbl. Couple the MYNN cloud
+      ! fraction there to the condensate already added in cloudiness_from_MPAS.
+      ! Use maximum overlap to avoid counting the same cloud twice.
+      call mpas_pool_get_config(configs,'config_pbl_scheme',pbl_scheme)
+      if(trim(pbl_scheme) == 'bl_mynn') then
+         call mpas_pool_get_array(diag_physics,'cldfrac_bl',cldfrac_bl)
+         do j = jts,jte
+         do k = kts,kte
+         do i = its,ite
+            if(k <= kpbl_p(i,j)) then
+               cldfrac_p(i,k,j) = max(cldfrac_p(i,k,j), &
+                                    min(1._RKIND,max(0._RKIND,cldfrac_bl(k,i))))
+            endif
+         enddo
+         enddo
+         enddo
+      endif
 
     case default
 
