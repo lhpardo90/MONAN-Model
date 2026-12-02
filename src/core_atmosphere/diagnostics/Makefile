@@ -9,6 +9,7 @@ DIAGNOSTIC_MODULES = \
 	mpas_cloud_diagnostics.o \
 	mpas_convective_diagnostics.o \
 	mpas_pv_diagnostics.o \
+	mpas_meteograms.o \
 	mpas_soundings.o \
 	mpas_vertical_interpolation.o \
 

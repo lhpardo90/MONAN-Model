@@ -48,6 +48,7 @@ module atm_core
       use mpas_attlist, only : mpas_modify_att
       use mpas_string_utils, only : mpas_string_replace
       use mpas_atm_halos, only: atm_build_halo_groups, exchange_halo_group
+      use mpas_meteograms, only : meteograms_setup
 
       implicit none
 
@@ -289,6 +290,8 @@ module atm_core
 
       call mpas_atm_diag_setup(domain % streamManager, domain % blocklist % configs, &
                                domain % blocklist % structs, domain % clock, domain % dminfo)
+
+      call meteograms_setup(domain)
 
       !
       ! Prepare the dynamics for integration
@@ -622,6 +625,7 @@ module atm_core
       use mpas_timer, only : mpas_timer_start, mpas_timer_stop
       use mpas_atm_boundaries, only : mpas_atm_update_bdy_tend
       use mpas_atm_diagnostics_manager, only : mpas_atm_diag_update, mpas_atm_diag_compute, mpas_atm_diag_reset
+      use mpas_meteograms, only : meteograms_write
    
       implicit none
    
@@ -688,6 +692,7 @@ module atm_core
       call mpas_atm_diag_reset()
       call mpas_atm_diag_update()
       call mpas_atm_diag_compute()
+      call meteograms_write(domain)
       call mpas_timer_stop('diagnostic_fields')
 
       call mpas_dmpar_get_time(diag_stop_time)
@@ -850,6 +855,7 @@ module atm_core
          call mpas_timer_start('diagnostic_fields')
          call mpas_atm_diag_update()
          call mpas_atm_diag_compute()
+         call meteograms_write(domain)
          call mpas_timer_stop('diagnostic_fields')
          call mpas_dmpar_get_time(diag_stop_time)
 
@@ -1087,7 +1093,8 @@ module atm_core
       use mpas_atm_threading, only : mpas_atm_threading_finalize
       use atm_time_integration, only : mpas_atm_dynamics_finalize
       use mpas_atm_halos, only: atm_destroy_halo_groups
-   
+      use mpas_meteograms, only : meteograms_cleanup
+ 
 #ifdef DO_PHYSICS
       use mpas_atmphys_finalize
 #endif
@@ -1109,6 +1116,8 @@ module atm_core
       call mpas_atm_dynamics_finalize(domain)
 
       call mpas_atm_diag_cleanup()
+
+      call meteograms_cleanup()
 
       call mpas_destroy_clock(clock, ierr)
       call mpas_decomp_destroy_decomp_list(domain % decompositions)

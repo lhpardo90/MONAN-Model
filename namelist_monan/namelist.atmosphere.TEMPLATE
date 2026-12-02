@@ -113,3 +113,11 @@
     config_noahmp_iopt_infdv = 1
     config_noahmp_iopt_tdrn = 0
 /
+&meteograms
+    config_meteogram_enable = .true.
+    config_meteogram_interval_s = 60
+    config_meteogram_stations = 'meteogram_locations.txt'
+    config_meteogram_start_time = '#LABELI#'
+    config_meteogram_stop_time = '#LABELF#'
+    config_meteogram_max_distance_km = 25.0
+/

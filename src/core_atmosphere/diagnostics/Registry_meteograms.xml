@@ -1,0 +1,21 @@
+<!-- Independent station NetCDF output: no gridded diagnostic arrays. -->
+<nml_record name="meteograms" in_defaults="true">
+  <nml_option name="config_meteogram_enable" type="logical"
+      default_value="false" units="-"
+      description="Enable independent station NetCDF output"/>
+  <nml_option name="config_meteogram_interval_s" type="integer"
+      default_value="60" units="s"
+      description="Station output interval in seconds"/>
+  <nml_option name="config_meteogram_stations" type="character"
+      default_value="meteogram_locations.txt" units="-"
+      description="Latitude longitude name station list"/>
+  <nml_option name="config_meteogram_start_time" type="character"
+      default_value="initial_time" units="-"
+      description="First requested timestamp or initial_time"/>
+  <nml_option name="config_meteogram_stop_time" type="character"
+      default_value="final_time" units="-"
+      description="Last requested timestamp or final_time"/>
+  <nml_option name="config_meteogram_max_distance_km" type="real"
+      default_value="25.0" units="km"
+      description="Maximum allowed station to nearest cell distance"/>
+</nml_record>
